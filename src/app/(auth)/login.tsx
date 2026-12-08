@@ -9,7 +9,7 @@ const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 
 function getLoginErrorMessage(err: unknown): string {
   if (isAuthRetryableFetchError(err)) {
-    return 'Unable to connect. Please check your internet connection and try again.';
+    return 'Unable to connect.';
   }
 
   if (error && typeof error === 'object') {
@@ -24,15 +24,11 @@ function getLoginErrorMessage(err: unknown): string {
       message.includes('failed to fetch') ||
       message.includes('network error')
     ) {
-      return 'Unable to connect. Please check your internet connection and try again.';
+      return 'Unable to connect.';
     }
 
     if (code === 'invalid_credentials' || message.includes('invalid login credentials')) {
       return 'Invalid email or password.';
-    }
-
-    if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
-      return 'Please confirm your email address before logging in.';
     }
 
     if (code === 'over_request_rate_limit' || authErr.status === 429) {
