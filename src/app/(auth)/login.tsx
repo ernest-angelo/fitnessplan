@@ -1,7 +1,51 @@
 import AppButton from '@/components/AppButton';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+
+const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
+
+function getLoginErrorMessage(err: unknown): string {
+  if (isAuthRetryableFetchError(err)) {
+    return 'Unable to connect. Please check your internet connection and try again.';
+  }
+
+  if (err && typeof err === 'object') {
+    const authErr = err as { code?: string; message?: string; status?: number; name?: string };
+    const code = authErr.code?.toLowerCase() ?? '';
+    const message = authErr.message?.toLowerCase() ?? '';
+
+    if (
+      authErr.status === 0 ||
+      authErr.name === 'TypeError' ||
+      message.includes('network request failed') ||
+      message.includes('failed to fetch') ||
+      message.includes('network error')
+    ) {
+      return 'Unable to connect. Please check your internet connection and try again.';
+    }
+
+    if (code === 'invalid_credentials' || message.includes('invalid login credentials')) {
+      return 'Invalid email or password.';
+    }
+
+    if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
+      return 'Please confirm your email address before logging in.';
+    }
+
+    if (code === 'over_request_rate_limit' || authErr.status === 429) {
+      return 'Too many login attempts. Please wait a moment and try again.';
+    }
+
+    if (code === 'user_banned') {
+      return 'This account has been suspended.';
+    }
+  }
+
+  return 'Login failed. Please try again.';
+}
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -9,32 +53,60 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Semua autentikasi database sudah dihilangkan
   const handleLogin = async () => {
     if (loading) return;
     setErrorMessage('');
-    if (!email.trim() || !password.trim()) {
+
+    const trimmedEmail = email.trim();
+
+    if (!trimmedEmail && !password.trim()) {
       setErrorMessage('Email and password are required.');
       return;
     }
 
-    if (!email.includes('@')) {
+    if (!trimmedEmail) {
+      setErrorMessage('Email is required.');
+      return;
+    }
+
+    if (!password.trim()) {
+      setErrorMessage('Password is required.');
+      return;
+    }
+
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
       setErrorMessage('Please enter a valid email address.');
       return;
     }
+
+    if (!isSupabaseConfigured) {
+      setErrorMessage(
+        'Authentication service is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in .env.'
+      );
+      return;
+    }
+
     setLoading(true);
 
-
     try {
-      // Skip autentikasi Supabase
-      await new Promise(resolve => setTimeout(resolve, 500));
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmedEmail,
+        password,
+      });
 
-      // Routing langsung ke tabs
+      if (error) {
+        setErrorMessage(getLoginErrorMessage(error));
+        return;
+      }
+
+      if (!data.session || !data.user) {
+        setErrorMessage('Login could not be completed. Please try again.');
+        return;
+      }
+
       router.replace('/(tabs)');
-
     } catch (e) {
-      console.error('Navigation error:', e);
-      setErrorMessage('Sistem Error');
+      setErrorMessage(getLoginErrorMessage(e));
     } finally {
       setLoading(false);
     }

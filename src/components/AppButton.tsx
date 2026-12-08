@@ -1,23 +1,31 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 type AppButtonProps = {
     title: string;
     onPress: () => void;
     disabled?: boolean;
+    loading?: boolean;
 };
 
 export default function AppButton({
     title,
     onPress,
     disabled = false,
+    loading = false,
 }: AppButtonProps) {
+    const isDisabled = disabled || loading;
+
     return (
         <Pressable
-            style={[styles.button, disabled && styles.disabled]}
+            style={[styles.button, isDisabled && styles.disabled]}
             onPress={onPress}
-            disabled={disabled}
+            disabled={isDisabled}
         >
-            <Text style={styles.text}>{title}</Text>
+            {loading ? (
+                <ActivityIndicator color="#fff" />
+            ) : (
+                <Text style={styles.text}>{title}</Text>
+            )}
         </Pressable>
     );
 }
