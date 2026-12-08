@@ -12,8 +12,8 @@ function getLoginErrorMessage(err: unknown): string {
     return 'Unable to connect. Please check your internet connection and try again.';
   }
 
-  if (err && typeof err === 'object') {
-    const authErr = err as { code?: string; message?: string; status?: number; name?: string };
+  if (error && typeof error === 'object') {
+    const authErr = error as { code?: string; message?: string; status?: number; name?: string };
     const code = authErr.code?.toLowerCase() ?? '';
     const message = authErr.message?.toLowerCase() ?? '';
 
@@ -81,7 +81,7 @@ export default function LoginScreen() {
 
     if (!isSupabaseConfigured) {
       setErrorMessage(
-        'Authentication service is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in .env.'
+        'URL Tidak terdeteksi'
       );
       return;
     }
