@@ -1,3 +1,4 @@
+import { useTheme } from '@/context/ThemeContext';
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 type AppButtonProps = {
@@ -5,6 +6,7 @@ type AppButtonProps = {
     onPress: () => void;
     disabled?: boolean;
     loading?: boolean;
+    variant?: 'primary' | 'outline';
 };
 
 export default function AppButton({
@@ -12,19 +14,35 @@ export default function AppButton({
     onPress,
     disabled = false,
     loading = false,
+    variant = 'primary',
 }: AppButtonProps) {
+    const { theme } = useTheme();
     const isDisabled = disabled || loading;
+    const isOutline = variant === 'outline';
 
     return (
         <Pressable
-            style={[styles.button, isDisabled && styles.disabled]}
+            style={[
+                styles.button,
+                isOutline
+                    ? { backgroundColor: 'transparent', borderWidth: 1, borderColor: theme.border }
+                    : { backgroundColor: theme.primaryButton },
+                isDisabled && styles.disabled,
+            ]}
             onPress={onPress}
             disabled={isDisabled}
         >
             {loading ? (
-                <ActivityIndicator color="#fff" />
+                <ActivityIndicator color={isOutline ? theme.text : theme.buttonText} />
             ) : (
-                <Text style={styles.text}>{title}</Text>
+                <Text
+                    style={[
+                        styles.text,
+                        { color: isOutline ? theme.text : theme.buttonText },
+                    ]}
+                >
+                    {title}
+                </Text>
             )}
         </Pressable>
     );
@@ -32,7 +50,6 @@ export default function AppButton({
 
 const styles = StyleSheet.create({
     button: {
-        backgroundColor: '#000003ff',
         padding: 15,
         borderRadius: 12,
         alignItems: 'center',
@@ -41,7 +58,6 @@ const styles = StyleSheet.create({
         opacity: 0.5,
     },
     text: {
-        color: '#fff',
         fontWeight: '700',
         fontSize: 15,
     },

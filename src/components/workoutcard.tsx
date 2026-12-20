@@ -1,52 +1,39 @@
+import { useTheme } from '@/context/ThemeContext';
+import { formatEnumLabel } from '@/types/db';
 import type { WorkoutPlan } from '@/types/workout';
-import { MaterialIcons } from '@expo/vector-icons';
-import {
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 type WorkoutCardProps = {
     workout: WorkoutPlan;
     onPress: () => void;
 };
 
-export default function WorkoutCard({
-    workout,
-    onPress,
-}: WorkoutCardProps) {
+export default function WorkoutCard({ workout, onPress }: WorkoutCardProps) {
+    const { theme } = useTheme();
+
     return (
         <Pressable
-            style={styles.planCard}
+            style={[
+                styles.planCard,
+                { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
             onPress={onPress}
         >
-            <View style={styles.iconContainer}>
-                <MaterialIcons
-                    name={workout.icon as keyof typeof MaterialIcons.glyphMap}
-                    size={28}
-                    color="#000000ff"
-                />
-            </View>
+            <Text style={[styles.planName, { color: theme.text }]}>{workout.name}</Text>
 
-            <Text style={styles.planName}>
-                {workout.name}
+            <Text style={[styles.planMeta, { color: theme.secondaryText }]}>
+                Goal: {formatEnumLabel(workout.goal)}
             </Text>
 
-            {!!workout.goal && (
-                <Text style={styles.planMeta}>
-                    Goal: {workout.goal}
-                </Text>
-            )}
-
-            {!!workout.difficulty && (
-                <Text style={styles.planMeta}>
-                    Difficulty: {workout.difficulty}
-                </Text>
-            )}
+            <Text style={[styles.planMeta, { color: theme.secondaryText }]}>
+                Difficulty: {formatEnumLabel(workout.difficulty)}
+            </Text>
 
             {!!workout.description && (
-                <Text style={styles.planDescription} numberOfLines={2}>
+                <Text
+                    style={[styles.planDescription, { color: theme.secondaryText }]}
+                    numberOfLines={2}
+                >
                     {workout.description}
                 </Text>
             )}
@@ -56,33 +43,22 @@ export default function WorkoutCard({
 
 const styles = StyleSheet.create({
     planCard: {
-        backgroundColor: '#fff',
-        borderRadius: 10,
+        borderRadius: 12,
         padding: 16,
         marginBottom: 12,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-        elevation: 2,
-    },
-    iconContainer: {
-        marginBottom: 10,
+        borderWidth: 1,
     },
     planName: {
-        fontSize: 17,
+        fontSize: 18,
         fontWeight: '700',
-        color: '#111',
-        marginBottom: 4,
+        marginBottom: 6,
     },
     planMeta: {
         fontSize: 13,
-        color: '#555',
         marginBottom: 2,
     },
     planDescription: {
         fontSize: 13,
-        color: '#888',
         marginTop: 6,
     },
 });
