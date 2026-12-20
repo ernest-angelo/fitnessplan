@@ -1,7 +1,5 @@
 // src/types/db.ts
-// Auto‑generated typings that mirror the Supabase database enums and table contracts.
-// These types are used across the app to ensure strict alignment with the
-// authoritative PostgreSQL schema (fitness_ecosystem_final_schema.sql).
+// Strict TypeScript definitions mirroring fitness_ecosystem_final_schema.sql
 
 export enum ExperienceLevel {
   BEGINNER = 'BEGINNER',
@@ -69,44 +67,95 @@ export enum AccountStatus {
   DELETED = 'DELETED',
 }
 
-// Interfaces matching table columns (only the fields used by the app).
 export interface Profile {
   id: string;
   username: string;
   display_name: string;
-  bio?: string | null;
-  avatar_url?: string | null;
-  age?: number | null;
-  height?: number | null;
-  weight?: number | null;
+  bio: string | null;
+  avatar_url: string | null;
+  age: number | null;
+  height: number | null;
+  weight: number | null;
   experience_level: ExperienceLevel;
   goal: FitnessGoal;
-  workout_days_per_week?: number | null;
-  workout_duration_min?: number | null;
+  workout_days_per_week: number | null;
+  workout_duration_min: number | null;
   equipment: EquipmentType[];
   account_status: AccountStatus;
   created_at: string;
   updated_at: string;
 }
 
-export interface WorkoutPlan {
+export type ProfileUpdate = Partial<
+  Pick<
+    Profile,
+    | 'display_name'
+    | 'bio'
+    | 'avatar_url'
+    | 'age'
+    | 'height'
+    | 'weight'
+    | 'experience_level'
+    | 'goal'
+    | 'workout_days_per_week'
+    | 'workout_duration_min'
+    | 'equipment'
+  >
+>;
+
+export interface ExerciseRow {
   id: string;
   name: string;
-  description?: string | null;
+  description: string | null;
+  muscle_group: MuscleGroup;
+  equipment: EquipmentType[];
+  instructions: string | null;
+  created_at: string;
+}
+
+export interface WorkoutPlanRow {
+  id: string;
+  owner_id: string;
+  source_plan_id: string | null;
+  name: string;
+  description: string | null;
   goal: FitnessGoal;
   difficulty: ExperienceLevel;
   visibility: PlanVisibility;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkoutPlanDayRow {
+  id: string;
+  workout_plan_id: string;
+  name: string;
+  day_number: number;
+  created_at: string;
+}
+
+export interface WorkoutExerciseRow {
+  id: string;
+  workout_day_id: string;
+  exercise_id: string;
+  order_index: number;
+  target_sets: number;
+  target_reps: number;
+  rest_seconds: number;
+  notes: string | null;
+  created_at: string;
 }
 
 export interface WorkoutSessionRow {
   id: string;
   user_id: string;
-  workout_plan_id: string;
-  workout_day_id: string;
+  workout_plan_id: string | null;
+  workout_day_id: string | null;
   started_at: string;
   completed_at: string | null;
   duration_seconds: number | null;
   status: SessionStatus;
+  created_at?: string;
 }
 
 export interface WorkoutSetRow {
@@ -117,4 +166,14 @@ export interface WorkoutSetRow {
   weight: number;
   reps: number;
   completed: boolean;
+  created_at?: string;
+}
+
+export function formatEnumLabel(value: string | null | undefined): string {
+  if (!value) return '';
+  return value
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
 }
