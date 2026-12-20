@@ -1,29 +1,26 @@
+import AppButton from '@/components/AppButton';
+import { useTheme } from '@/context/ThemeContext';
+import { supabase } from '@/lib/supabase';
+import { deleteWorkoutDay } from '@/services/plans';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
+  Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { supabase } from '@/lib/supabase';
-/**
- * Dual-mode screen: Add Day (no day_id param) or Edit Day (day_id param present).
- *
- * Add mode:  INSERT INTO workout_plan_days
- * Edit mode: UPDATE workout_plan_days SET name=?, day_number=? WHERE id=day_id
- *
- * In both modes, plan ownership is enforced by RLS on workout_plan_days.
- */
+
 export default function AddDayScreen() {
   const { id: planId, day_id } = useLocalSearchParams<{
     id: string;
     day_id?: string;
   }>();
-
+  const { theme } = useTheme();
   const isEditMode = !!day_id;
 
   const [name, setName] = useState('');
@@ -32,14 +29,7 @@ export default function AddDayScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // In edit mode, pre-fill fields from the existing row.
-  useEffect(() => {
-    if (isEditMode && day_id) {
-      prefillDay(day_id);
-    }
-  }, [day_id]);
-
-  const prefillDay = async (dayId: string) => {
+  const prefillDay = useCallback(async (dayId: string) => {
     try {
       setLoadingInitial(true);
       setError('');
@@ -57,12 +47,19 @@ export default function AddDayScreen() {
 
       setName(data.name ?? '');
       setDayNumber(String(data.day_number ?? ''));
-    } catch {
+    } catch (err) {
+      console.error('[AddDayScreen] prefill error:', err);
       setError('An unexpected error occurred.');
     } finally {
       setLoadingInitial(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isEditMode && day_id) {
+      prefillDay(day_id);
+    }
+  }, [isEditMode, day_id, prefillDay]);
 
   const validate = (): string | null => {
     if (!name.trim()) return 'Day name is required.';
@@ -84,70 +81,110 @@ export default function AddDayScreen() {
     }
 
     setSaving(true);
-
     try {
-      if (isEditMode) {
-        // ── Edit mode: UPDATE existing row ──────────────────────────────────
+      const parsedNum = parseInt(dayNumber, 10);
+
+      if (isEditMode && day_id) {
         const { error: updateError } = await supabase
           .from('workout_plan_days')
-          .update({
-            name: name.trim(),
-            day_number: parseInt(dayNumber, 10),
-          })
+          .update({ name: name.trim(), day_number: parsedNum })
           .eq('id', day_id);
 
         if (updateError) {
-          setError(updateError.message || 'Failed to update day.');
+          if (updateError.code === '23505') {
+            setError(`Day number ${parsedNum} already exists in this plan.`);
+          } else {
+            setError(updateError.message || 'Failed to update day.');
+          }
           return;
         }
       } else {
-        // ── Add mode: INSERT new row ────────────────────────────────────────
         const { error: insertError } = await supabase
           .from('workout_plan_days')
           .insert({
             workout_plan_id: planId,
             name: name.trim(),
-            day_number: parseInt(dayNumber, 10),
+            day_number: parsedNum,
           });
 
         if (insertError) {
-          setError(insertError.message || 'Failed to add day.');
+          if (insertError.code === '23505') {
+            setError(`Day number ${parsedNum} already exists in this plan.`);
+          } else {
+            setError(insertError.message || 'Failed to add day.');
+          }
           return;
         }
       }
 
       router.back();
-    } catch {
+    } catch (err) {
+      console.error('[AddDayScreen] save error:', err);
       setError('An unexpected error occurred.');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleDelete = async () => {
+    if (!day_id) return;
+    const confirmed =
+      Platform.OS === 'web'
+        ? window.confirm('Delete this workout day and all its exercises?')
+        : await new Promise<boolean>((resolve) => {
+            Alert.alert('Delete Day', 'Delete this workout day and all its exercises?', [
+              { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Delete', style: 'destructive', onPress: () => resolve(true) },
+            ]);
+          });
+    if (!confirmed) return;
+
+    const res = await deleteWorkoutDay(day_id);
+    if (res.error) {
+      setError(res.error);
+      return;
+    }
+    router.back();
+  };
+
   if (loadingInitial) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
       </View>
     );
   }
 
   return (
     <ScrollView
-      style={styles.scroll}
+      style={{ flex: 1, backgroundColor: theme.background }}
       contentContainerStyle={styles.container}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>{isEditMode ? 'Edit Day' : 'Add Day'}</Text>
+      <Text style={[styles.title, { color: theme.text }]}>
+        {isEditMode ? 'Edit Day' : 'Add Day'}
+      </Text>
 
-      {!!error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && (
+        <Text
+          style={[
+            styles.errorText,
+            { color: theme.danger, borderColor: theme.danger },
+          ]}
+        >
+          {error}
+        </Text>
+      )}
 
-      {/* Day Name */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Day Name *</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Day Name *</Text>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           placeholder="e.g. Push Day"
+          placeholderTextColor={theme.secondaryText}
           value={name}
           onChangeText={setName}
           editable={!saving}
@@ -155,12 +192,15 @@ export default function AddDayScreen() {
         />
       </View>
 
-      {/* Day Number */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Day Number * (≥ 1)</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Day Number * (≥ 1)</Text>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           placeholder="e.g. 1"
+          placeholderTextColor={theme.secondaryText}
           value={dayNumber}
           onChangeText={setDayNumber}
           editable={!saving}
@@ -169,60 +209,37 @@ export default function AddDayScreen() {
         />
       </View>
 
-      <Pressable
-        style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-        onPress={handleSave}
-        disabled={saving}
-      >
-        {saving ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>
-            {isEditMode ? 'Save Changes' : 'Add Day'}
-          </Text>
+      <View style={{ gap: 10, marginTop: 8 }}>
+        <AppButton
+          title={isEditMode ? 'Save Changes' : 'Add Day'}
+          onPress={handleSave}
+          loading={saving}
+        />
+        {isEditMode && (
+          <AppButton
+            title="Delete Day"
+            variant="outline"
+            onPress={handleDelete}
+            disabled={saving}
+          />
         )}
-      </Pressable>
-
-      <Pressable style={styles.cancelButton} onPress={() => router.back()} disabled={saving}>
-        <Text style={styles.cancelButtonText}>Cancel</Text>
-      </Pressable>
+        <AppButton
+          title="Cancel"
+          variant="outline"
+          onPress={() => router.back()}
+          disabled={saving}
+        />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f5f5f5' },
   container: { padding: 20, paddingBottom: 40 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  title: { fontSize: 22, fontWeight: '700', color: '#111', marginBottom: 20 },
+  title: { fontSize: 24, fontWeight: '700', marginBottom: 20 },
   fieldGroup: { marginBottom: 20 },
-  label: { fontSize: 14, fontWeight: '600', color: '#444', marginBottom: 8 },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    color: '#111',
-  },
-  saveButton: {
-    backgroundColor: '#007bff',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  saveButtonDisabled: { backgroundColor: '#a0c4ff' },
-  saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  cancelButton: { padding: 15, borderRadius: 10, alignItems: 'center', marginTop: 8 },
-  cancelButtonText: { color: '#666', fontSize: 15 },
-  errorText: {
-    color: '#c0392b',
-    fontSize: 14,
-    marginBottom: 16,
-    backgroundColor: '#fdecea',
-    padding: 10,
-    borderRadius: 6,
-  },
+  label: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15 },
+  errorText: { fontSize: 14, marginBottom: 16, borderWidth: 1, padding: 10, borderRadius: 8 },
 });

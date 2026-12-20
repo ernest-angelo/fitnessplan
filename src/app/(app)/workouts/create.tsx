@@ -1,8 +1,11 @@
-import { supabase } from '@/lib/supabase';
+import AppButton from '@/components/AppButton';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import { createWorkoutPlan } from '@/services/plans';
+import { ExperienceLevel, FitnessGoal, PlanVisibility } from '@/types/db';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,29 +14,24 @@ import {
   View,
 } from 'react-native';
 
-// Valid enum values that must match the database schema.
 const GOAL_OPTIONS = [
-  { label: 'Build Muscle', value: 'MUSCLE_GAIN' },
-  { label: 'Lose Weight', value: 'FAT_LOSS' },
-  { label: 'Get Stronger', value: 'STRENGTH' },
-  { label: 'Improve Endurance', value: 'ENDURANCE' },
-  { label: 'General Fitness', value: 'GENERAL_FITNESS' }
+  { label: 'Build Muscle', value: FitnessGoal.MUSCLE_GAIN },
+  { label: 'Fat Loss', value: FitnessGoal.FAT_LOSS },
+  { label: 'Strength', value: FitnessGoal.STRENGTH },
+  { label: 'Endurance', value: FitnessGoal.ENDURANCE },
+  { label: 'General Fitness', value: FitnessGoal.GENERAL_FITNESS },
 ] as const;
 
 const DIFFICULTY_OPTIONS = [
-  { label: 'Beginner', value: 'BEGINNER' },
-  { label: 'Intermediate', value: 'INTERMEDIATE' },
-  { label: 'Advanced', value: 'ADVANCED' }
+  { label: 'Beginner', value: ExperienceLevel.BEGINNER },
+  { label: 'Intermediate', value: ExperienceLevel.INTERMEDIATE },
+  { label: 'Advanced', value: ExperienceLevel.ADVANCED },
 ] as const;
 
 const VISIBILITY_OPTIONS = [
-  { label: 'Private', value: 'PRIVATE' },
-  { label: 'Public', value: 'PUBLIC' }
+  { label: 'Private', value: PlanVisibility.PRIVATE },
+  { label: 'Public', value: PlanVisibility.PUBLIC },
 ] as const;
-
-type GoalValue = (typeof GOAL_OPTIONS)[number]['value'] | '';
-type DifficultyValue = (typeof DIFFICULTY_OPTIONS)[number]['value'] | '';
-type VisibilityValue = (typeof VISIBILITY_OPTIONS)[number]['value'] | '';
 
 function OptionPicker<T extends string>({
   label,
@@ -43,103 +41,125 @@ function OptionPicker<T extends string>({
 }: {
   label: string;
   options: readonly { label: string; value: T }[];
-  value: T | '';
+  value: T;
   onSelect: (v: T) => void;
 }) {
+  const { theme } = useTheme();
   return (
     <View style={styles.fieldGroup}>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, { color: theme.text }]}>{label}</Text>
       <View style={styles.optionRow}>
-        {options.map((opt) => (
-          <Pressable
-            key={opt.value}
-            style={[styles.optionChip, value === opt.value && styles.optionChipSelected]}
-            onPress={() => onSelect(opt.value)}
-          >
-            <Text
-              style={[styles.optionChipText, value === opt.value && styles.optionChipTextSelected]}
+        {options.map((opt) => {
+          const active = value === opt.value;
+          return (
+            <Pressable
+              key={opt.value}
+              style={[
+                styles.optionChip,
+                {
+                  borderColor: active ? theme.primaryButton : theme.border,
+                  backgroundColor: active ? theme.primaryButton : theme.card,
+                },
+              ]}
+              onPress={() => onSelect(opt.value)}
             >
-              {opt.label}
-            </Text>
-          </Pressable>
-        ))}
+              <Text
+                style={{
+                  fontSize: 13,
+                  color: active ? theme.buttonText : theme.text,
+                  fontWeight: active ? '600' : '400',
+                }}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
 }
 
 export default function CreatePlanScreen() {
+  const { user } = useAuth();
+  const { theme } = useTheme();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [goal, setGoal] = useState<GoalValue>('');
-  const [difficulty, setDifficulty] = useState<DifficultyValue>('');
-  const [visibility, setVisibility] = useState<VisibilityValue>('PRIVATE');
+  const [goal, setGoal] = useState<FitnessGoal>(FitnessGoal.GENERAL_FITNESS);
+  const [difficulty, setDifficulty] = useState<ExperienceLevel>(ExperienceLevel.BEGINNER);
+  const [visibility, setVisibility] = useState<PlanVisibility>(PlanVisibility.PRIVATE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleSave = async () => {
     if (loading) return;
-
     setError('');
 
-    // Validation: name is required.
     if (!name.trim()) {
       setError('Plan name is required.');
       return;
     }
 
+    if (name.trim().length > 100) {
+      setError('Plan name must be 100 characters or less.');
+      return;
+    }
+
+    if (!user) {
+      setError('You must be logged in to create a plan.');
+      return;
+    }
+
     setLoading(true);
-
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const res = await createWorkoutPlan({
+        ownerId: user.id,
+        name,
+        description: description.trim() || null,
+        goal,
+        difficulty,
+        visibility,
+      });
 
-      if (userError || !user) {
-        setError('You must be logged in to create a plan.');
+      if (res.error || !res.id) {
+        setError(res.error || 'Failed to create plan.');
         return;
       }
 
-      const { data, error: insertError } = await supabase
-        .from('workout_plans')
-        .insert({
-          owner_id: user.id,
-          name: name.trim(),
-          description: description.trim() || null,
-          goal: goal || null,
-          difficulty: difficulty || null,
-          visibility: visibility || 'private',
-        })
-        .select('id')
-        .single();
-
-      if (insertError) {
-        setError(insertError.message || 'Failed to create plan.');
-        return;
-      }
-
-      // Navigate to the new plan's detail screen.
-      router.replace(`/(app)/workouts/${data.id}`);
-    } catch {
-      setError('An unexpected error occurred.');
+      router.replace(`/(app)/workouts/${res.id}`);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Create Workout Plan</Text>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text style={[styles.title, { color: theme.text }]}>Create Workout Plan</Text>
 
-      {!!error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && (
+        <Text
+          style={[
+            styles.errorText,
+            { color: theme.danger, borderColor: theme.danger },
+          ]}
+        >
+          {error}
+        </Text>
+      )}
 
-      {/* Name */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Plan Name *</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Plan Name *</Text>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           placeholder="e.g. Push Pull Legs"
+          placeholderTextColor={theme.secondaryText}
           value={name}
           onChangeText={setName}
           editable={!loading}
@@ -147,12 +167,16 @@ export default function CreatePlanScreen() {
         />
       </View>
 
-      {/* Description */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Description</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Description</Text>
         <TextInput
-          style={[styles.input, styles.textArea]}
-          placeholder="Optional description…"
+          style={[
+            styles.input,
+            styles.textArea,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
+          placeholder="Optional description..."
+          placeholderTextColor={theme.secondaryText}
           value={description}
           onChangeText={setDescription}
           editable={!loading}
@@ -161,23 +185,13 @@ export default function CreatePlanScreen() {
         />
       </View>
 
-      {/* Goal */}
-      <OptionPicker
-        label="Goal"
-        options={GOAL_OPTIONS}
-        value={goal}
-        onSelect={setGoal}
-      />
-
-      {/* Difficulty */}
+      <OptionPicker label="Goal" options={GOAL_OPTIONS} value={goal} onSelect={setGoal} />
       <OptionPicker
         label="Difficulty"
         options={DIFFICULTY_OPTIONS}
         value={difficulty}
         onSelect={setDifficulty}
       />
-
-      {/* Visibility */}
       <OptionPicker
         label="Visibility"
         options={VISIBILITY_OPTIONS}
@@ -185,119 +199,27 @@ export default function CreatePlanScreen() {
         onSelect={setVisibility}
       />
 
-      <Pressable
-        style={[styles.saveButton, loading && styles.saveButtonDisabled]}
-        onPress={handleSave}
-        disabled={loading}
-      >
-        {loading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>Create Plan</Text>
-        )}
-      </Pressable>
-
-      <Pressable style={styles.cancelButton} onPress={() => router.back()} disabled={loading}>
-        <Text style={styles.cancelButtonText}>Cancel</Text>
-      </Pressable>
+      <View style={{ gap: 10, marginTop: 8 }}>
+        <AppButton title="Create Plan" onPress={handleSave} loading={loading} />
+        <AppButton
+          title="Cancel"
+          variant="outline"
+          onPress={() => router.back()}
+          disabled={loading}
+        />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  container: {
-    padding: 20,
-    paddingBottom: 40,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#000000ff',
-    marginBottom: 20,
-  },
-  fieldGroup: {
-    marginBottom: 20,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#444',
-    marginBottom: 8,
-  },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    color: '#111',
-  },
-  textArea: {
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
-  optionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  optionChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    backgroundColor: '#fff',
-  },
-  optionChipSelected: {
-    backgroundColor: '#000000ff',
-    borderColor: '#000000ff',
-  },
-  optionChipText: {
-    fontSize: 13,
-    color: '#555',
-    textTransform: 'capitalize',
-  },
-  optionChipTextSelected: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  saveButton: {
-    backgroundColor: '#000000ff',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  saveButtonDisabled: {
-    backgroundColor: '#000000ff',
-  },
-  saveButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  cancelButton: {
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  cancelButtonText: {
-    color: '#666',
-    fontSize: 15,
-  },
-  errorText: {
-    color: '#c0392b',
-    fontSize: 14,
-    marginBottom: 16,
-    backgroundColor: '#fdecea',
-    padding: 10,
-    borderRadius: 6,
-  },
+  container: { padding: 20, paddingBottom: 40 },
+  title: { fontSize: 24, fontWeight: '700', marginBottom: 20 },
+  fieldGroup: { marginBottom: 20 },
+  label: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15 },
+  textArea: { minHeight: 80, textAlignVertical: 'top' },
+  optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  optionChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  errorText: { fontSize: 14, marginBottom: 16, borderWidth: 1, padding: 10, borderRadius: 8 },
 });

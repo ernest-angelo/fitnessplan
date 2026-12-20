@@ -1,13 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import AppButton from '@/components/AppButton';
+import { useTheme } from '@/context/ThemeContext';
 import { supabase } from '@/lib/supabase';
 import {
   formatDurationLabel,
@@ -15,9 +7,13 @@ import {
   type WorkoutSessionRow,
   type WorkoutSetRow,
 } from '@/lib/workout-session';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 export default function WorkoutSummaryScreen() {
   const { session_id: sessionId } = useLocalSearchParams<{ session_id: string }>();
+  const { theme } = useTheme();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -56,54 +52,51 @@ export default function WorkoutSummaryScreen() {
         setError('Workout session not found.');
         return;
       }
-
       if (session.user_id !== auth.userId) {
         setError('You cannot access this workout.');
         return;
       }
 
-      const [{ data: planData }, { data: dayData, error: dayError }, { data: setRows, error: setsError }] =
-        await Promise.all([
-          supabase.from('workout_plans').select('name').eq('id', session.workout_plan_id).maybeSingle(),
-          supabase
-            .from('workout_plan_days')
-            .select(
-              `name,
-               workout_exercises (
-                 exercise_id
-               )`
-            )
-            .eq('id', session.workout_day_id)
-            .maybeSingle(),
-          supabase
-            .from('workout_sets')
-            .select('id, session_id, exercise_id, set_number, weight, reps, completed')
-            .eq('session_id', session.id),
-        ]);
+      const [planRes, dayRes, setsRes] = await Promise.all([
+        session.workout_plan_id
+          ? supabase
+              .from('workout_plans')
+              .select('name')
+              .eq('id', session.workout_plan_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null as { name: string } | null, error: null }),
+        session.workout_day_id
+          ? supabase
+              .from('workout_plan_days')
+              .select('name, workout_exercises ( exercise_id )')
+              .eq('id', session.workout_day_id)
+              .maybeSingle()
+          : Promise.resolve({
+              data: null as { name: string; workout_exercises: Array<{ exercise_id: string }> } | null,
+              error: null,
+            }),
+        supabase
+          .from('workout_sets')
+          .select('id, session_id, exercise_id, set_number, weight, reps, completed')
+          .eq('session_id', session.id),
+      ]);
 
-      if (dayError) {
-        console.error(dayError);
-        setError(dayError.message || 'Unable to load workout summary.');
+      if (setsRes.error) {
+        console.error(setsRes.error);
+        setError(setsRes.error.message || 'Unable to load workout summary.');
         return;
       }
-      if (setsError) {
-        console.error(setsError);
-        setError(setsError.message || 'Unable to load workout summary.');
-        return;
-      }
 
-      const dayExercises = (dayData?.workout_exercises ?? []) as Array<{
-        exercise_id: string;
-      }>;
-
-      const logged = (setRows ?? []) as WorkoutSetRow[];
+      const logged = (setsRes.data ?? []) as WorkoutSetRow[];
       const completed = logged.filter((row) => !!row.completed);
       const volume = completed.reduce((sum, row) => {
-        const weight = Number(row.weight ?? 0);
-        const reps = Number(row.reps ?? 0);
-        if (!Number.isFinite(weight) || !Number.isFinite(reps)) return sum;
-        return sum + weight * reps;
+        const w = Number(row.weight ?? 0);
+        const r = Number(row.reps ?? 0);
+        return Number.isFinite(w) && Number.isFinite(r) ? sum + w * r : sum;
       }, 0);
+
+      const distinctExercisesFromSets = new Set(logged.map((s) => s.exercise_id)).size;
+      const dayExerciseCount = dayRes.data?.workout_exercises?.length ?? 0;
 
       const duration =
         session.duration_seconds ??
@@ -113,10 +106,10 @@ export default function WorkoutSummaryScreen() {
             )
           : 0);
 
-      setPlanName((planData?.name as string | undefined) ?? 'Workout');
-      setDayName(dayData?.name ?? 'Workout day');
+      setPlanName(planRes.data?.name ?? 'Deleted Plan');
+      setDayName(dayRes.data?.name ?? 'Deleted Day');
       setDurationSeconds(Number.isFinite(duration) ? Math.max(0, duration) : 0);
-      setExerciseCount(dayExercises.length);
+      setExerciseCount(dayExerciseCount || distinctExercisesFromSets);
       setCompletedSetCount(completed.length);
       setTotalVolume(volume);
     } catch (err) {
@@ -135,137 +128,85 @@ export default function WorkoutSummaryScreen() {
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
-        <Text style={styles.loadingText}>Loading summary...</Text>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
+        <Text style={[styles.loadingText, { color: theme.secondaryText }]}>
+          Loading summary...
+        </Text>
       </View>
     );
   }
 
   if (error) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.primaryButton} onPress={loadSummary}>
-          <Text style={styles.primaryButtonText}>Retry</Text>
-        </Pressable>
-        <Pressable style={styles.secondaryButton} onPress={() => router.replace('/(app)/workouts')}>
-          <Text style={styles.secondaryButtonText}>Back to My Plans</Text>
-        </Pressable>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.danger }]}>{error}</Text>
+        <View style={{ width: '100%', gap: 10 }}>
+          <AppButton title="Retry" onPress={loadSummary} />
+          <AppButton
+            title="Back to My Plans"
+            variant="outline"
+            onPress={() => router.replace('/(tabs)/workout')}
+          />
+        </View>
       </View>
     );
   }
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Workout Summary</Text>
-      <Text style={styles.subtitle}>
-        {planName}
-        {dayName ? ` · ${dayName}` : ''}
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+    >
+      <Text style={[styles.title, { color: theme.text }]}>Workout Summary</Text>
+      <Text style={[styles.subtitle, { color: theme.secondaryText }]}>
+        {planName} · {dayName}
       </Text>
 
-      <View style={styles.card}>
-        <Text style={styles.label}>Duration</Text>
-        <Text style={styles.value}>{formatDurationLabel(durationSeconds)}</Text>
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.label}>Exercises</Text>
-        <Text style={styles.value}>{exerciseCount}</Text>
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.label}>Completed Sets</Text>
-        <Text style={styles.value}>{completedSetCount}</Text>
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.label}>Total Volume</Text>
-        <Text style={styles.value}>
-          {totalVolume.toLocaleString()} kg
-        </Text>
-      </View>
+      <SummaryCard label="Duration" value={formatDurationLabel(durationSeconds)} theme={theme} />
+      <SummaryCard label="Exercises" value={String(exerciseCount)} theme={theme} />
+      <SummaryCard label="Completed Sets" value={String(completedSetCount)} theme={theme} />
+      <SummaryCard
+        label="Total Volume"
+        value={`${Math.round(totalVolume).toLocaleString()} kg`}
+        theme={theme}
+      />
 
-      <Pressable
-        style={styles.primaryButton}
-        onPress={() => router.replace('/(app)/workouts')}
-      >
-        <Text style={styles.primaryButtonText}>Back to My Plans</Text>
-      </Pressable>
+      <View style={{ marginTop: 8 }}>
+        <AppButton
+          title="Back to My Plans"
+          onPress={() => router.replace('/(tabs)/workout')}
+        />
+      </View>
     </ScrollView>
   );
 }
 
+function SummaryCard({
+  label,
+  value,
+  theme,
+}: {
+  label: string;
+  value: string;
+  theme: ReturnType<typeof useTheme>['theme'];
+}) {
+  return (
+    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+      <Text style={[styles.label, { color: theme.secondaryText }]}>{label}</Text>
+      <Text style={[styles.value, { color: theme.text }]}>{value}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  container: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#f5f5f5',
-  },
-  loadingText: {
-    marginTop: 12,
-    color: '#555',
-    fontSize: 15,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#111',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#555',
-    marginBottom: 20,
-  },
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  },
-  label: {
-    fontSize: 13,
-    color: '#666',
-    marginBottom: 4,
-  },
-  value: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#111',
-  },
-  errorText: {
-    color: '#c0392b',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#007bff',
-    padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  primaryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  secondaryButton: {
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    marginTop: 8,
-  },
-  secondaryButtonText: {
-    color: '#444',
-    fontWeight: '600',
-  },
+  container: { padding: 20, paddingBottom: 40 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  loadingText: { marginTop: 12, fontSize: 15 },
+  title: { fontSize: 26, fontWeight: '700', marginBottom: 4 },
+  subtitle: { fontSize: 15, marginBottom: 20 },
+  card: { borderWidth: 1, borderRadius: 12, padding: 16, marginBottom: 12 },
+  label: { fontSize: 13, marginBottom: 4 },
+  value: { fontSize: 22, fontWeight: '700' },
+  errorText: { fontSize: 15, textAlign: 'center', marginBottom: 16 },
 });

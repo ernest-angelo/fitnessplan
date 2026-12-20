@@ -1,106 +1,80 @@
-import React, { useEffect, useState } from 'react';
+import AppButton from '@/components/AppButton';
+import { useTheme } from '@/context/ThemeContext';
+import { supabase } from '@/lib/supabase';
+import { fetchExerciseCatalog } from '@/services/exercises';
+import { formatEnumLabel, MuscleGroup, type ExerciseRow } from '@/types/db';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  View,
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
-  Pressable,
-  FlatList,
-  ScrollView,
-  ActivityIndicator,
-  StyleSheet,
+  View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import { supabase } from '@/lib/supabase';
-
-/**
- * Dual-mode screen: Add Exercise (no workout_exercise_id param) or
- *                   Edit Exercise (workout_exercise_id param present).
- *
- * Add mode:  INSERT INTO workout_exercises
- * Edit mode: UPDATE workout_exercises SET ... WHERE id = workout_exercise_id
- *
- * The exercises catalog (exercises table) is NEVER modified here.
- * workout_exercises references exercises via exercise_id only.
- *
- * Validation:
- *   target_sets  >= 1
- *   target_reps  >= 1
- *   rest_seconds >= 0
- */
 
 type CatalogExercise = {
   id: string;
   name: string;
+  muscle_group?: MuscleGroup;
 };
 
 type Step = 'pick' | 'config';
 
+const MUSCLE_FILTER_OPTIONS = [null, ...Object.values(MuscleGroup)] as const;
+
 export default function AddExerciseScreen() {
-  const { id: planId, day_id, workout_exercise_id } = useLocalSearchParams<{
+  const { day_id, workout_exercise_id } = useLocalSearchParams<{
     id: string;
     day_id: string;
     workout_exercise_id?: string;
   }>();
-
+  const { theme } = useTheme();
   const isEditMode = !!workout_exercise_id;
 
-  // ── Step state ───────────────────────────────────────────────────────────────
   const [step, setStep] = useState<Step>('pick');
-
-  // ── Exercise picker state ─────────────────────────────────────────────────────
-  const [catalog, setCatalog] = useState<CatalogExercise[]>([]);
-  const [filteredCatalog, setFilteredCatalog] = useState<CatalogExercise[]>([]);
+  const [catalog, setCatalog] = useState<ExerciseRow[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<CatalogExercise | null>(null);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
 
-  // ── Config form state ─────────────────────────────────────────────────────────
-  const [targetSets, setTargetSets] = useState('');
-  const [targetReps, setTargetReps] = useState('');
-  const [restSeconds, setRestSeconds] = useState('');
+  const [targetSets, setTargetSets] = useState('3');
+  const [targetReps, setTargetReps] = useState('10');
+  const [restSeconds, setRestSeconds] = useState('60');
   const [notes, setNotes] = useState('');
 
-  // ── Shared state ─────────────────────────────────────────────────────────────
   const [loadingInitial, setLoadingInitial] = useState(isEditMode);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // ── Load catalog + pre-fill in edit mode ─────────────────────────────────────
+  const loadCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
+    const res = await fetchExerciseCatalog({
+      muscleGroup: muscleFilter,
+      search: searchQuery,
+    });
+    if (res.error) {
+      setError(res.error);
+    } else {
+      setCatalog(res.data);
+    }
+    setLoadingCatalog(false);
+  }, [muscleFilter, searchQuery]);
+
   useEffect(() => {
-    fetchCatalog();
-    if (isEditMode && workout_exercise_id) {
-      prefillExistingExercise(workout_exercise_id);
-    }
-  }, []);
+    loadCatalog();
+  }, [loadCatalog]);
 
-  const fetchCatalog = async () => {
-    try {
-      setLoadingCatalog(true);
-      const { data, error: fetchError } = await supabase
-        .from('exercises')
-        .select('id, name')
-        .order('name', { ascending: true });
-
-      if (fetchError) {
-        setError(fetchError.message || 'Failed to load exercises.');
-        return;
-      }
-      const list = data ?? [];
-      setCatalog(list);
-      setFilteredCatalog(list);
-    } catch {
-      setError('An unexpected error occurred loading exercises.');
-    } finally {
-      setLoadingCatalog(false);
-    }
-  };
-
-  const prefillExistingExercise = async (weId: string) => {
+  const prefillExistingExercise = useCallback(async (weId: string) => {
     try {
       setLoadingInitial(true);
       const { data, error: fetchError } = await supabase
         .from('workout_exercises')
-        .select('exercise_id, target_sets, target_reps, rest_seconds, notes, exercises(id, name)')
+        .select('exercise_id, target_sets, target_reps, rest_seconds, notes, exercises(id, name, muscle_group)')
         .eq('id', weId)
         .single();
 
@@ -109,33 +83,29 @@ export default function AddExerciseScreen() {
         return;
       }
 
-      // Pre-select the exercise from catalog
-      const ex = data.exercises as unknown as CatalogExercise;
+      const exRaw = data.exercises as CatalogExercise | CatalogExercise[] | null;
+      const ex = Array.isArray(exRaw) ? (exRaw[0] ?? null) : exRaw;
       if (ex) setSelectedExercise(ex);
 
-      setTargetSets(String(data.target_sets ?? ''));
-      setTargetReps(String(data.target_reps ?? ''));
-      setRestSeconds(String(data.rest_seconds ?? ''));
+      setTargetSets(String(data.target_sets ?? '3'));
+      setTargetReps(String(data.target_reps ?? '10'));
+      setRestSeconds(String(data.rest_seconds ?? '60'));
       setNotes(data.notes ?? '');
-    } catch {
+      setStep('config');
+    } catch (err) {
+      console.error('[AddExerciseScreen] prefill error:', err);
       setError('An unexpected error occurred.');
     } finally {
       setLoadingInitial(false);
     }
-  };
+  }, []);
 
-  // ── Search filter ─────────────────────────────────────────────────────────────
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
-    if (!query.trim()) {
-      setFilteredCatalog(catalog);
-    } else {
-      const q = query.toLowerCase();
-      setFilteredCatalog(catalog.filter((e) => e.name.toLowerCase().includes(q)));
+  useEffect(() => {
+    if (isEditMode && workout_exercise_id) {
+      prefillExistingExercise(workout_exercise_id);
     }
-  };
+  }, [isEditMode, workout_exercise_id, prefillExistingExercise]);
 
-  // ── Validation ────────────────────────────────────────────────────────────────
   const validateConfig = (): string | null => {
     const sets = parseInt(targetSets, 10);
     if (!targetSets.trim() || isNaN(sets) || sets < 1) {
@@ -152,7 +122,6 @@ export default function AddExerciseScreen() {
     return null;
   };
 
-  // ── Save ──────────────────────────────────────────────────────────────────────
   const handleSave = async () => {
     if (saving) return;
     setError('');
@@ -170,10 +139,8 @@ export default function AddExerciseScreen() {
     }
 
     setSaving(true);
-
     try {
-      if (isEditMode) {
-        // ── Edit mode: UPDATE existing workout_exercises row ──────────────────
+      if (isEditMode && workout_exercise_id) {
         const { error: updateError } = await supabase
           .from('workout_exercises')
           .update({
@@ -190,8 +157,6 @@ export default function AddExerciseScreen() {
           return;
         }
       } else {
-        // ── Add mode: INSERT new workout_exercises row ─────────────────────────
-        // Determine the next order_index for this day
         const { data: existingExercises, error: fetchError } = await supabase
           .from('workout_exercises')
           .select('order_index')
@@ -202,7 +167,9 @@ export default function AddExerciseScreen() {
           return;
         }
 
-        const existingIndexes = (existingExercises ?? []).map((e: any) => e.order_index);
+        const existingIndexes = (existingExercises ?? []).map(
+          (row) => (row as { order_index: number }).order_index
+        );
         const orderIndex = Math.max(-1, ...existingIndexes) + 1;
 
         const { error: insertError } = await supabase
@@ -224,169 +191,224 @@ export default function AddExerciseScreen() {
       }
 
       router.back();
-    } catch {
+    } catch (err) {
+      console.error('[AddExerciseScreen] save error:', err);
       setError('An unexpected error occurred.');
     } finally {
       setSaving(false);
     }
   };
 
-  // ── Loading states ────────────────────────────────────────────────────────────
   if (loadingInitial) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
       </View>
     );
   }
 
-  // ── Step 1: Exercise Picker ───────────────────────────────────────────────────
   if (step === 'pick') {
     return (
-      <View style={styles.container}>
-        <Text style={styles.title}>
+      <View style={[styles.container, { backgroundColor: theme.background }]}>
+        <Text style={[styles.title, { color: theme.text }]}>
           {isEditMode ? 'Change Exercise' : 'Select Exercise'}
         </Text>
 
-        {!!error && <Text style={styles.errorText}>{error}</Text>}
-
-        {selectedExercise && (
-          <View style={styles.selectedBanner}>
-            <Text style={styles.selectedBannerText}>
-              Selected: <Text style={styles.selectedBannerName}>{selectedExercise.name}</Text>
-            </Text>
-          </View>
+        {!!error && (
+          <Text style={[styles.errorText, { color: theme.danger, borderColor: theme.danger }]}>
+            {error}
+          </Text>
         )}
 
         <TextInput
-          style={styles.searchInput}
-          placeholder="Search exercises…"
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text, marginBottom: 12 },
+          ]}
+          placeholder="Search exercises..."
+          placeholderTextColor={theme.secondaryText}
           value={searchQuery}
-          onChangeText={handleSearch}
+          onChangeText={setSearchQuery}
           returnKeyType="search"
         />
 
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.filterScroll}
+          contentContainerStyle={styles.filterRow}
+        >
+          {MUSCLE_FILTER_OPTIONS.map((group) => {
+            const active = muscleFilter === group;
+            return (
+              <Pressable
+                key={group ?? 'ALL'}
+                onPress={() => setMuscleFilter(group)}
+                style={[
+                  styles.filterChip,
+                  {
+                    borderColor: active ? theme.primaryButton : theme.border,
+                    backgroundColor: active ? theme.primaryButton : theme.card,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: active ? theme.buttonText : theme.text,
+                    fontWeight: active ? '600' : '400',
+                  }}
+                >
+                  {group ? formatEnumLabel(group) : 'All'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
         {loadingCatalog ? (
           <View style={styles.center}>
-            <ActivityIndicator size="small" color="#007bff" />
+            <ActivityIndicator size="small" color={theme.text} />
           </View>
-        ) : filteredCatalog.length === 0 ? (
+        ) : catalog.length === 0 ? (
           <View style={styles.center}>
-            <Text style={styles.emptyText}>No exercises found.</Text>
+            <Text style={{ color: theme.secondaryText, fontSize: 14 }}>
+              No exercises found.
+            </Text>
           </View>
         ) : (
           <FlatList
-            data={filteredCatalog}
+            data={catalog}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
-            renderItem={({ item }) => (
-              <Pressable
-                style={[
-                  styles.exerciseItem,
-                  selectedExercise?.id === item.id && styles.exerciseItemSelected,
-                ]}
-                onPress={() => {
-                  setSelectedExercise(item);
-                  setStep('config');
-                }}
-              >
-                <Text
+            renderItem={({ item }) => {
+              const selected = selectedExercise?.id === item.id;
+              return (
+                <Pressable
                   style={[
-                    styles.exerciseItemText,
-                    selectedExercise?.id === item.id && styles.exerciseItemTextSelected,
+                    styles.exerciseItem,
+                    {
+                      backgroundColor: theme.card,
+                      borderColor: selected ? theme.primaryButton : theme.border,
+                    },
                   ]}
+                  onPress={() => {
+                    setSelectedExercise({
+                      id: item.id,
+                      name: item.name,
+                      muscle_group: item.muscle_group,
+                    });
+                    setStep('config');
+                  }}
                 >
-                  {item.name}
-                </Text>
-              </Pressable>
-            )}
+                  <Text style={[styles.exerciseItemText, { color: theme.text }]}>
+                    {item.name}
+                  </Text>
+                  <Text style={[styles.exerciseMeta, { color: theme.secondaryText }]}>
+                    {formatEnumLabel(item.muscle_group)}
+                    {item.equipment.length > 0
+                      ? ` · ${item.equipment.map(formatEnumLabel).join(', ')}`
+                      : ''}
+                  </Text>
+                </Pressable>
+              );
+            }}
           />
         )}
 
-        {selectedExercise && (
-          <Pressable style={styles.nextButton} onPress={() => setStep('config')}>
-            <Text style={styles.nextButtonText}>Configure →</Text>
-          </Pressable>
-        )}
-
-        <Pressable style={styles.cancelButton} onPress={() => router.back()}>
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </Pressable>
+        <View style={{ gap: 8, marginTop: 8 }}>
+          {selectedExercise && (
+            <AppButton title="Configure →" onPress={() => setStep('config')} />
+          )}
+          <AppButton title="Cancel" variant="outline" onPress={() => router.back()} />
+        </View>
       </View>
     );
   }
 
-  // ── Step 2: Configuration Form ────────────────────────────────────────────────
   return (
     <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.container}
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.scrollContent}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>
+      <Text style={[styles.title, { color: theme.text }]}>
         {isEditMode ? 'Edit Exercise' : 'Configure Exercise'}
       </Text>
 
-      {!!error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && (
+        <Text style={[styles.errorText, { color: theme.danger, borderColor: theme.danger }]}>
+          {error}
+        </Text>
+      )}
 
-      {/* Selected exercise summary */}
       {selectedExercise && (
-        <Pressable style={styles.selectedBanner} onPress={() => setStep('pick')}>
-          <Text style={styles.selectedBannerText}>
-            Exercise: <Text style={styles.selectedBannerName}>{selectedExercise.name}</Text>
+        <Pressable
+          style={[
+            styles.selectedBanner,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}
+          onPress={() => setStep('pick')}
+        >
+          <Text style={{ fontSize: 14, color: theme.text, fontWeight: '600' }}>
+            {selectedExercise.name}
           </Text>
-          <Text style={styles.changeText}>Change ›</Text>
+          <Text style={{ fontSize: 13, color: theme.secondaryText }}>Change ›</Text>
         </Pressable>
       )}
 
-      {/* Sets */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Target Sets * (≥ 1)</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Target Sets * (≥ 1)</Text>
         <TextInput
-          style={styles.input}
-          placeholder="e.g. 4"
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           value={targetSets}
           onChangeText={setTargetSets}
           keyboardType="number-pad"
           editable={!saving}
-          returnKeyType="next"
         />
       </View>
 
-      {/* Reps */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Target Reps * (≥ 1)</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Target Reps * (≥ 1)</Text>
         <TextInput
-          style={styles.input}
-          placeholder="e.g. 8"
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           value={targetReps}
           onChangeText={setTargetReps}
           keyboardType="number-pad"
           editable={!saving}
-          returnKeyType="next"
         />
       </View>
 
-      {/* Rest */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Rest (seconds) * (≥ 0)</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Rest (seconds) * (≥ 0)</Text>
         <TextInput
-          style={styles.input}
-          placeholder="e.g. 90"
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           value={restSeconds}
           onChangeText={setRestSeconds}
           keyboardType="number-pad"
           editable={!saving}
-          returnKeyType="next"
         />
       </View>
 
-      {/* Notes */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Notes (optional)</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Notes (optional)</Text>
         <TextInput
-          style={[styles.input, styles.textArea]}
-          placeholder="Any form cues or notes…"
+          style={[
+            styles.input,
+            styles.textArea,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
+          placeholder="Form cues or notes..."
+          placeholderTextColor={theme.secondaryText}
           value={notes}
           onChangeText={setNotes}
           editable={!saving}
@@ -395,128 +417,53 @@ export default function AddExerciseScreen() {
         />
       </View>
 
-      <Pressable
-        style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-        onPress={handleSave}
-        disabled={saving}
-      >
-        {saving ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>
-            {isEditMode ? 'Save Changes' : 'Add Exercise'}
-          </Text>
-        )}
-      </Pressable>
-
-      <Pressable style={styles.backStepButton} onPress={() => setStep('pick')} disabled={saving}>
-        <Text style={styles.cancelButtonText}>‹ Back to Exercise List</Text>
-      </Pressable>
-
-      <Pressable style={styles.cancelButton} onPress={() => router.back()} disabled={saving}>
-        <Text style={styles.cancelButtonText}>Cancel</Text>
-      </Pressable>
+      <View style={{ gap: 10 }}>
+        <AppButton
+          title={isEditMode ? 'Save Changes' : 'Add Exercise'}
+          onPress={handleSave}
+          loading={saving}
+        />
+        <AppButton
+          title="‹ Back to Exercise List"
+          variant="outline"
+          onPress={() => setStep('pick')}
+          disabled={saving}
+        />
+        <AppButton
+          title="Cancel"
+          variant="outline"
+          onPress={() => router.back()}
+          disabled={saving}
+        />
+      </View>
     </ScrollView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f5f5f5' },
-  container: { flex: 1, padding: 20, backgroundColor: '#f5f5f5' },
+  container: { flex: 1, padding: 20 },
+  scrollContent: { padding: 20, paddingBottom: 40 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  title: { fontSize: 22, fontWeight: '700', color: '#111', marginBottom: 16 },
-
-  // Search
-  searchInput: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    marginBottom: 12,
-    color: '#111',
-  },
-
-  // Catalog list
+  title: { fontSize: 24, fontWeight: '700', marginBottom: 16 },
+  filterScroll: { maxHeight: 44, marginBottom: 12 },
+  filterRow: { gap: 8, alignItems: 'center' },
+  filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1 },
   listContent: { paddingBottom: 16 },
-  exerciseItem: {
-    backgroundColor: '#fff',
-    padding: 14,
-    borderRadius: 8,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-  },
-  exerciseItemSelected: {
-    backgroundColor: '#e8f0fe',
-    borderColor: '#4285f4',
-  },
-  exerciseItemText: { fontSize: 15, color: '#222' },
-  exerciseItemTextSelected: { color: '#1a56db', fontWeight: '700' },
-  emptyText: { fontSize: 14, color: '#999' },
-
-  // Selected exercise banner
+  exerciseItem: { padding: 14, borderRadius: 10, marginBottom: 8, borderWidth: 1 },
+  exerciseItemText: { fontSize: 15, fontWeight: '600' },
+  exerciseMeta: { fontSize: 12, marginTop: 2 },
   selectedBanner: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#e8f0fe',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#c7d6ff',
-  },
-  selectedBannerText: { fontSize: 14, color: '#333' },
-  selectedBannerName: { fontWeight: '700', color: '#1a56db' },
-  changeText: { fontSize: 13, color: '#1a56db', fontWeight: '600' },
-
-  // Config form
-  fieldGroup: { marginBottom: 20 },
-  label: { fontSize: 14, fontWeight: '600', color: '#444', marginBottom: 8 },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    color: '#111',
-  },
-  textArea: { minHeight: 80, textAlignVertical: 'top' },
-
-  // Buttons
-  nextButton: {
-    backgroundColor: '#007bff',
+    borderRadius: 10,
     padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  nextButtonText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  saveButton: {
-    backgroundColor: '#007bff',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  saveButtonDisabled: { backgroundColor: '#a0c4ff' },
-  saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  backStepButton: { padding: 12, borderRadius: 10, alignItems: 'center', marginTop: 4 },
-  cancelButton: { padding: 12, borderRadius: 10, alignItems: 'center', marginTop: 4 },
-  cancelButtonText: { color: '#666', fontSize: 15 },
-
-  // Error
-  errorText: {
-    color: '#c0392b',
-    fontSize: 14,
     marginBottom: 16,
-    backgroundColor: '#fdecea',
-    padding: 10,
-    borderRadius: 6,
+    borderWidth: 1,
   },
+  fieldGroup: { marginBottom: 18 },
+  label: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15 },
+  textArea: { minHeight: 80, textAlignVertical: 'top' },
+  errorText: { fontSize: 14, marginBottom: 16, borderWidth: 1, padding: 10, borderRadius: 8 },
 });

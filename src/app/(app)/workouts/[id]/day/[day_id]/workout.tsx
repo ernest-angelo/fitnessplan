@@ -1,16 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import AppButton from '@/components/AppButton';
+import { useTheme } from '@/context/ThemeContext';
 import { supabase } from '@/lib/supabase';
 import {
   elapsedMs,
@@ -22,6 +11,19 @@ import {
   type WorkoutSessionRow,
   type WorkoutSetRow,
 } from '@/lib/workout-session';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 type CatalogExercise = { id: string; name: string };
 
@@ -73,6 +75,7 @@ export default function WorkoutExecutionScreen() {
     day_id: string;
     session_id?: string;
   }>();
+  const { theme } = useTheme();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -117,7 +120,6 @@ export default function WorkoutExecutionScreen() {
           setError(sessionError.message || 'Unable to load workout.');
           return;
         }
-
         activeSession = (data as WorkoutSessionRow | null) ?? null;
       } else {
         const ensured = await ensureInProgressSession(planId, dayId);
@@ -132,17 +134,14 @@ export default function WorkoutExecutionScreen() {
         setError('Unable to load workout.');
         return;
       }
-
       if (activeSession.user_id !== auth.userId) {
         setError('You cannot access this workout.');
         return;
       }
-
       if (activeSession.workout_day_id !== dayId || activeSession.workout_plan_id !== planId) {
         setError('This workout does not match the selected day.');
         return;
       }
-
       if (activeSession.status === 'COMPLETED') {
         router.replace(`/(app)/workouts/session/${activeSession.id}`);
         return;
@@ -248,11 +247,7 @@ export default function WorkoutExecutionScreen() {
     }, [loadWorkout])
   );
 
-  const updateLocalSet = (
-    exerciseId: string,
-    setNumber: number,
-    patch: Partial<LocalSet>
-  ) => {
+  const updateLocalSet = (exerciseId: string, setNumber: number, patch: Partial<LocalSet>) => {
     const next = {
       ...setsRef.current,
       [exerciseId]: (setsRef.current[exerciseId] ?? []).map((row) =>
@@ -274,7 +269,7 @@ export default function WorkoutExecutionScreen() {
 
     if (weight == null || reps == null) {
       if (completed) {
-        setActionError('Enter a valid weight and reps (0 or greater) before marking a set done.');
+        setActionError('Enter valid weight and reps (0 or greater) before marking a set done.');
       }
       return;
     }
@@ -294,16 +289,12 @@ export default function WorkoutExecutionScreen() {
     });
 
     setSavingKey('');
-
     if (result.error || !result.id) {
       setActionError(result.error || 'Unable to save set.');
       return;
     }
 
-    updateLocalSet(exerciseId, row.set_number, {
-      id: result.id,
-      completed,
-    });
+    updateLocalSet(exerciseId, row.set_number, { id: result.id, completed });
   };
 
   const handleToggleComplete = async (exerciseId: string, setNumber: number) => {
@@ -314,7 +305,7 @@ export default function WorkoutExecutionScreen() {
       const weight = parseNonNegativeNumber(row.weight);
       const reps = parseNonNegativeNumber(row.reps);
       if (weight == null || reps == null) {
-        setActionError('Enter a valid weight and reps (0 or greater) before marking a set done.');
+        setActionError('Enter valid weight and reps (0 or greater) before marking a set done.');
         return;
       }
     }
@@ -325,8 +316,7 @@ export default function WorkoutExecutionScreen() {
     if (!session) return;
     const current = setsRef.current[exercise.exercise_id] ?? [];
     const setNumber = current.length + 1;
-    const key = `${exercise.exercise_id}:${setNumber}`;
-    setSavingKey(key);
+    setSavingKey(`${exercise.exercise_id}:${setNumber}`);
     setActionError('');
 
     const result = await upsertWorkoutSet({
@@ -339,7 +329,6 @@ export default function WorkoutExecutionScreen() {
     });
 
     setSavingKey('');
-
     if (result.error || !result.id) {
       setActionError(result.error || 'Unable to save set.');
       return;
@@ -349,13 +338,7 @@ export default function WorkoutExecutionScreen() {
       ...setsRef.current,
       [exercise.exercise_id]: [
         ...(setsRef.current[exercise.exercise_id] ?? []),
-        {
-          id: result.id,
-          set_number: setNumber,
-          weight: '0',
-          reps: '0',
-          completed: false,
-        },
+        { id: result.id, set_number: setNumber, weight: '0', reps: '0', completed: false },
       ],
     };
     setsRef.current = next;
@@ -364,13 +347,11 @@ export default function WorkoutExecutionScreen() {
 
   const handleFinish = async () => {
     if (!session || finishing) return;
-
     const confirmed = await confirmFinish();
     if (!confirmed) return;
 
     setFinishing(true);
     setActionError('');
-
     try {
       const auth = await getAuthenticatedUserId();
       if (auth.userId === null) {
@@ -394,14 +375,8 @@ export default function WorkoutExecutionScreen() {
         .select('id')
         .maybeSingle();
 
-      if (finishError) {
-        console.error(finishError);
-        setActionError(finishError.message || 'Unable to finish workout.');
-        return;
-      }
-
-      if (!finished) {
-        setActionError('Unable to finish workout.');
+      if (finishError || !finished) {
+        setActionError(finishError?.message || 'Unable to finish workout.');
         return;
       }
 
@@ -416,78 +391,96 @@ export default function WorkoutExecutionScreen() {
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
-        <Text style={styles.loadingText}>Loading workout...</Text>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
+        <Text style={[styles.loadingText, { color: theme.secondaryText }]}>
+          Loading workout...
+        </Text>
       </View>
     );
   }
 
-  if (error) {
+  if (error || !session) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.primaryButton} onPress={loadWorkout}>
-          <Text style={styles.primaryButtonText}>Retry</Text>
-        </Pressable>
-        <Pressable style={styles.secondaryButton} onPress={() => router.back()}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (!session) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>Unable to load workout.</Text>
-        <Pressable style={styles.secondaryButton} onPress={() => router.back()}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.danger }]}>
+          {error || 'Unable to load workout.'}
+        </Text>
+        <View style={{ width: '100%', gap: 10 }}>
+          <AppButton title="Retry" onPress={loadWorkout} />
+          <AppButton title="Back" variant="outline" onPress={() => router.back()} />
+        </View>
       </View>
     );
   }
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.dayTitle}>{dayName}</Text>
-      <Text style={styles.timerLabel}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text style={[styles.dayTitle, { color: theme.text }]}>{dayName}</Text>
+      <Text style={[styles.timerLabel, { color: theme.secondaryText }]}>
         Workout Timer: {formatTimer(session.started_at, nowMs)}
       </Text>
 
-      {!!actionError && <Text style={styles.errorText}>{actionError}</Text>}
+      {!!actionError && (
+        <Text style={[styles.errorText, { color: theme.danger }]}>{actionError}</Text>
+      )}
 
       {exercises.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyText}>No exercises on this day.</Text>
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <Text style={{ color: theme.secondaryText, textAlign: 'center' }}>
+            No exercises on this day.
+          </Text>
         </View>
       ) : (
         exercises.map((exercise) => {
           const rows = setsByExercise[exercise.exercise_id] ?? [];
           return (
-            <View key={exercise.id} style={styles.card}>
-              <Text style={styles.exerciseName}>{exercise.name}</Text>
-              <Text style={styles.targetText}>
-                Target: {exercise.target_sets} × {exercise.target_reps}
-                {` · ${exercise.rest_seconds}s rest`}
+            <View
+              key={exercise.id}
+              style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+            >
+              <Text style={[styles.exerciseName, { color: theme.text }]}>{exercise.name}</Text>
+              <Text style={[styles.targetText, { color: theme.secondaryText }]}>
+                Target: {exercise.target_sets} × {exercise.target_reps} · {exercise.rest_seconds}s rest
               </Text>
-              {!!exercise.notes && <Text style={styles.notes}>{exercise.notes}</Text>}
+              {!!exercise.notes && (
+                <Text style={[styles.notes, { color: theme.secondaryText }]}>
+                  {exercise.notes}
+                </Text>
+              )}
 
               <View style={styles.tableHeader}>
-                <Text style={[styles.headerCell, styles.setCol]}>Set</Text>
-                <Text style={[styles.headerCell, styles.inputCol]}>Weight</Text>
-                <Text style={[styles.headerCell, styles.inputCol]}>Reps</Text>
-                <Text style={[styles.headerCell, styles.doneCol]}>Done</Text>
+                <Text style={[styles.headerCell, styles.setCol, { color: theme.secondaryText }]}>
+                  Set
+                </Text>
+                <Text style={[styles.headerCell, styles.inputCol, { color: theme.secondaryText }]}>
+                  Weight
+                </Text>
+                <Text style={[styles.headerCell, styles.inputCol, { color: theme.secondaryText }]}>
+                  Reps
+                </Text>
+                <Text style={[styles.headerCell, styles.doneCol, { color: theme.secondaryText }]}>
+                  Done
+                </Text>
               </View>
 
               {rows.map((row) => {
-                const key = `${exercise.exercise_id}:${row.set_number}`;
-                const busy = savingKey === key;
+                const busy = savingKey === `${exercise.exercise_id}:${row.set_number}`;
                 return (
                   <View key={row.set_number} style={styles.tableRow}>
-                    <Text style={[styles.setNumber, styles.setCol]}>{row.set_number}</Text>
+                    <Text style={[styles.setNumber, styles.setCol, { color: theme.text }]}>
+                      {row.set_number}
+                    </Text>
                     <TextInput
-                      style={[styles.input, styles.inputCol]}
+                      style={[
+                        styles.input,
+                        styles.inputCol,
+                        { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+                      ]}
                       value={row.weight}
                       onChangeText={(text) =>
                         updateLocalSet(exercise.exercise_id, row.set_number, { weight: text })
@@ -495,10 +488,15 @@ export default function WorkoutExecutionScreen() {
                       onBlur={() => saveSet(exercise.exercise_id, row.set_number)}
                       keyboardType={Platform.OS === 'web' ? 'numeric' : 'decimal-pad'}
                       placeholder="0"
+                      placeholderTextColor={theme.secondaryText}
                       editable={!busy && !finishing}
                     />
                     <TextInput
-                      style={[styles.input, styles.inputCol]}
+                      style={[
+                        styles.input,
+                        styles.inputCol,
+                        { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+                      ]}
                       value={row.reps}
                       onChangeText={(text) =>
                         updateLocalSet(exercise.exercise_id, row.set_number, { reps: text })
@@ -506,14 +504,27 @@ export default function WorkoutExecutionScreen() {
                       onBlur={() => saveSet(exercise.exercise_id, row.set_number)}
                       keyboardType={Platform.OS === 'web' ? 'numeric' : 'number-pad'}
                       placeholder="0"
+                      placeholderTextColor={theme.secondaryText}
                       editable={!busy && !finishing}
                     />
                     <Pressable
-                      style={[styles.doneButton, row.completed && styles.doneButtonOn]}
+                      style={[
+                        styles.doneButton,
+                        {
+                          borderColor: row.completed ? theme.primaryButton : theme.border,
+                          backgroundColor: row.completed ? theme.primaryButton : theme.input,
+                        },
+                      ]}
                       onPress={() => handleToggleComplete(exercise.exercise_id, row.set_number)}
                       disabled={busy || finishing}
                     >
-                      <Text style={[styles.doneText, row.completed && styles.doneTextOn]}>
+                      <Text
+                        style={{
+                          fontSize: 16,
+                          fontWeight: '700',
+                          color: row.completed ? theme.buttonText : theme.secondaryText,
+                        }}
+                      >
                         {row.completed ? '✓' : ''}
                       </Text>
                     </Pressable>
@@ -522,214 +533,41 @@ export default function WorkoutExecutionScreen() {
               })}
 
               <Pressable
-                style={styles.addSetButton}
+                style={[styles.addSetButton, { borderColor: theme.border }]}
                 onPress={() => handleAddSet(exercise)}
                 disabled={finishing || savingKey.startsWith(`${exercise.exercise_id}:`)}
               >
-                <Text style={styles.addSetText}>+ Add Set</Text>
+                <Text style={{ color: theme.text, fontWeight: '600' }}>+ Add Set</Text>
               </Pressable>
             </View>
           );
         })
       )}
 
-      <Pressable
-        style={[styles.finishButton, finishing && styles.finishButtonDisabled]}
-        onPress={handleFinish}
-        disabled={finishing}
-      >
-        {finishing ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.finishButtonText}>Finish Workout</Text>
-        )}
-      </Pressable>
+      <AppButton title="Finish Workout" onPress={handleFinish} loading={finishing} />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  container: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#f5f5f5',
-  },
-  loadingText: {
-    marginTop: 12,
-    color: '#555',
-    fontSize: 15,
-  },
-  dayTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#111',
-    marginBottom: 6,
-  },
-  timerLabel: {
-    fontSize: 16,
-    color: '#333',
-    marginBottom: 16,
-    fontWeight: '600',
-  },
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
-  },
-  emptyCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 24,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  emptyText: {
-    color: '#888',
-    fontSize: 15,
-  },
-  exerciseName: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#222',
-    marginBottom: 4,
-  },
-  targetText: {
-    fontSize: 14,
-    color: '#555',
-    marginBottom: 4,
-  },
-  notes: {
-    fontSize: 12,
-    color: '#888',
-    fontStyle: 'italic',
-    marginBottom: 8,
-  },
-  tableHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    marginBottom: 6,
-    gap: 8,
-  },
-  headerCell: {
-    fontSize: 12,
-    color: '#666',
-    fontWeight: '600',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-    gap: 8,
-  },
-  setCol: {
-    width: 36,
-  },
-  inputCol: {
-    flex: 1,
-  },
-  doneCol: {
-    width: 44,
-    textAlign: 'center',
-  },
-  setNumber: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#222',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: '#fafafa',
-    fontSize: 15,
-  },
-  doneButton: {
-    width: 44,
-    height: 40,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff',
-  },
-  doneButtonOn: {
-    backgroundColor: '#e8f5e9',
-    borderColor: '#81c784',
-  },
-  doneText: {
-    fontSize: 18,
-    color: '#888',
-  },
-  doneTextOn: {
-    color: '#2e7d32',
-    fontWeight: '700',
-  },
-  addSetButton: {
-    marginTop: 6,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: '#f0f4ff',
-    borderWidth: 1,
-    borderColor: '#c7d6ff',
-  },
-  addSetText: {
-    color: '#2d5be3',
-    fontWeight: '600',
-  },
-  finishButton: {
-    backgroundColor: '#2e7d32',
-    padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  finishButtonDisabled: {
-    opacity: 0.7,
-  },
-  finishButtonText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 16,
-  },
-  errorText: {
-    color: '#c0392b',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#007bff',
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    borderRadius: 8,
-    marginBottom: 10,
-  },
-  primaryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-  },
-  secondaryButtonText: {
-    color: '#444',
-    fontWeight: '600',
-  },
+  container: { padding: 16, paddingBottom: 40 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  loadingText: { marginTop: 12, fontSize: 15 },
+  dayTitle: { fontSize: 24, fontWeight: '700', marginBottom: 4 },
+  timerLabel: { fontSize: 15, marginBottom: 16, fontWeight: '600' },
+  card: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 14 },
+  exerciseName: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  targetText: { fontSize: 13, marginBottom: 4 },
+  notes: { fontSize: 12, fontStyle: 'italic', marginBottom: 8 },
+  tableHeader: { flexDirection: 'row', alignItems: 'center', marginTop: 8, marginBottom: 6, gap: 8 },
+  headerCell: { fontSize: 12, fontWeight: '600' },
+  tableRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
+  setCol: { width: 36 },
+  inputCol: { flex: 1 },
+  doneCol: { width: 44, textAlign: 'center' },
+  setNumber: { fontSize: 15, fontWeight: '600' },
+  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15 },
+  doneButton: { width: 44, height: 40, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  addSetButton: { marginTop: 6, paddingVertical: 10, alignItems: 'center', borderRadius: 8, borderWidth: 1 },
+  errorText: { fontSize: 14, textAlign: 'center', marginBottom: 16 },
 });

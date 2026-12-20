@@ -1,38 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import AppButton from '@/components/AppButton';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import { supabase } from '@/lib/supabase';
+import { updateWorkoutPlan } from '@/services/plans';
+import { ExperienceLevel, FitnessGoal, PlanVisibility } from '@/types/db';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
+  ActivityIndicator,
   Pressable,
   ScrollView,
-  ActivityIndicator,
   StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import { supabase } from '@/lib/supabase';
 
 const GOAL_OPTIONS = [
-  { label: 'Build Muscle', value: 'MUSCLE_GAIN' },
-  { label: 'Lose Weight', value: 'FAT_LOSS' },
-  { label: 'Get Stronger', value: 'STRENGTH' },
-  { label: 'Improve Endurance', value: 'ENDURANCE' },
-  { label: 'General Fitness', value: 'GENERAL_FITNESS' }
+  { label: 'Build Muscle', value: FitnessGoal.MUSCLE_GAIN },
+  { label: 'Fat Loss', value: FitnessGoal.FAT_LOSS },
+  { label: 'Strength', value: FitnessGoal.STRENGTH },
+  { label: 'Endurance', value: FitnessGoal.ENDURANCE },
+  { label: 'General Fitness', value: FitnessGoal.GENERAL_FITNESS },
 ] as const;
 
 const DIFFICULTY_OPTIONS = [
-  { label: 'Beginner', value: 'BEGINNER' },
-  { label: 'Intermediate', value: 'INTERMEDIATE' },
-  { label: 'Advanced', value: 'ADVANCED' }
+  { label: 'Beginner', value: ExperienceLevel.BEGINNER },
+  { label: 'Intermediate', value: ExperienceLevel.INTERMEDIATE },
+  { label: 'Advanced', value: ExperienceLevel.ADVANCED },
 ] as const;
 
 const VISIBILITY_OPTIONS = [
-  { label: 'Private', value: 'PRIVATE' },
-  { label: 'Public', value: 'PUBLIC' }
+  { label: 'Private', value: PlanVisibility.PRIVATE },
+  { label: 'Public', value: PlanVisibility.PUBLIC },
 ] as const;
-
-type GoalValue = (typeof GOAL_OPTIONS)[number]['value'] | '';
-type DifficultyValue = (typeof DIFFICULTY_OPTIONS)[number]['value'] | '';
-type VisibilityValue = (typeof VISIBILITY_OPTIONS)[number]['value'] | '';
 
 function OptionPicker<T extends string>({
   label,
@@ -43,28 +44,42 @@ function OptionPicker<T extends string>({
 }: {
   label: string;
   options: readonly { label: string; value: T }[];
-  value: T | '';
+  value: T;
   onSelect: (v: T) => void;
   disabled?: boolean;
 }) {
+  const { theme } = useTheme();
   return (
     <View style={styles.fieldGroup}>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, { color: theme.text }]}>{label}</Text>
       <View style={styles.optionRow}>
-        {options.map((opt) => (
-          <Pressable
-            key={opt.value}
-            style={[styles.optionChip, value === opt.value && styles.optionChipSelected]}
-            onPress={() => !disabled && onSelect(opt.value)}
-            disabled={disabled}
-          >
-            <Text
-              style={[styles.optionChipText, value === opt.value && styles.optionChipTextSelected]}
+        {options.map((opt) => {
+          const active = value === opt.value;
+          return (
+            <Pressable
+              key={opt.value}
+              style={[
+                styles.optionChip,
+                {
+                  borderColor: active ? theme.primaryButton : theme.border,
+                  backgroundColor: active ? theme.primaryButton : theme.card,
+                },
+              ]}
+              onPress={() => !disabled && onSelect(opt.value)}
+              disabled={disabled}
             >
-              {opt.label}
-            </Text>
-          </Pressable>
-        ))}
+              <Text
+                style={{
+                  fontSize: 13,
+                  color: active ? theme.buttonText : theme.text,
+                  fontWeight: active ? '600' : '400',
+                }}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
@@ -72,22 +87,21 @@ function OptionPicker<T extends string>({
 
 export default function EditPlanScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { user } = useAuth();
+  const { theme } = useTheme();
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [goal, setGoal] = useState<GoalValue>('');
-  const [difficulty, setDifficulty] = useState<DifficultyValue>('');
-  const [visibility, setVisibility] = useState<VisibilityValue>('PRIVATE');
+  const [goal, setGoal] = useState<FitnessGoal>(FitnessGoal.GENERAL_FITNESS);
+  const [difficulty, setDifficulty] = useState<ExperienceLevel>(ExperienceLevel.BEGINNER);
+  const [visibility, setVisibility] = useState<PlanVisibility>(PlanVisibility.PRIVATE);
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (id) fetchPlan();
-  }, [id]);
-
-  const fetchPlan = async () => {
+  const fetchPlan = useCallback(async () => {
+    if (!id) return;
     try {
       setLoadingInitial(true);
       setError('');
@@ -105,15 +119,20 @@ export default function EditPlanScreen() {
 
       setName(data.name ?? '');
       setDescription(data.description ?? '');
-      setGoal((data.goal as GoalValue) ?? '');
-      setDifficulty((data.difficulty as DifficultyValue) ?? '');
-      setVisibility((data.visibility as VisibilityValue) ?? 'private');
-    } catch {
+      setGoal((data.goal as FitnessGoal) ?? FitnessGoal.GENERAL_FITNESS);
+      setDifficulty((data.difficulty as ExperienceLevel) ?? ExperienceLevel.BEGINNER);
+      setVisibility((data.visibility as PlanVisibility) ?? PlanVisibility.PRIVATE);
+    } catch (err) {
+      console.error('[EditPlanScreen] fetchPlan error:', err);
       setError('An unexpected error occurred.');
     } finally {
       setLoadingInitial(false);
     }
-  };
+  }, [id]);
+
+  useEffect(() => {
+    fetchPlan();
+  }, [fetchPlan]);
 
   const handleSave = async () => {
     if (saving) return;
@@ -124,28 +143,29 @@ export default function EditPlanScreen() {
       return;
     }
 
+    if (!user || !id) {
+      setError('You must be logged in to edit this plan.');
+      return;
+    }
+
     setSaving(true);
-
     try {
-      const { error: updateError } = await supabase
-        .from('workout_plans')
-        .update({
-          name: name.trim(),
-          description: description.trim() || null,
-          goal: goal || null,
-          difficulty: difficulty || null,
-          visibility: visibility || 'private',
-        })
-        .eq('id', id);
+      const res = await updateWorkoutPlan({
+        planId: id,
+        ownerId: user.id,
+        name,
+        description: description.trim() || null,
+        goal,
+        difficulty,
+        visibility,
+      });
 
-      if (updateError) {
-        setError(updateError.message || 'Failed to save changes.');
+      if (res.error) {
+        setError(res.error);
         return;
       }
 
       router.back();
-    } catch {
-      setError('An unexpected error occurred.');
     } finally {
       setSaving(false);
     }
@@ -153,23 +173,38 @@ export default function EditPlanScreen() {
 
   if (loadingInitial) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
       </View>
     );
   }
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Edit Plan</Text>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text style={[styles.title, { color: theme.text }]}>Edit Plan</Text>
 
-      {!!error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && (
+        <Text
+          style={[
+            styles.errorText,
+            { color: theme.danger, borderColor: theme.danger },
+          ]}
+        >
+          {error}
+        </Text>
+      )}
 
-      {/* Name */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Plan Name *</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Plan Name *</Text>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           value={name}
           onChangeText={setName}
           editable={!saving}
@@ -177,11 +212,14 @@ export default function EditPlanScreen() {
         />
       </View>
 
-      {/* Description */}
       <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Description</Text>
+        <Text style={[styles.label, { color: theme.text }]}>Description</Text>
         <TextInput
-          style={[styles.input, styles.textArea]}
+          style={[
+            styles.input,
+            styles.textArea,
+            { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+          ]}
           value={description}
           onChangeText={setDescription}
           editable={!saving}
@@ -194,71 +232,28 @@ export default function EditPlanScreen() {
       <OptionPicker label="Difficulty" options={DIFFICULTY_OPTIONS} value={difficulty} onSelect={setDifficulty} disabled={saving} />
       <OptionPicker label="Visibility" options={VISIBILITY_OPTIONS} value={visibility} onSelect={setVisibility} disabled={saving} />
 
-      <Pressable
-        style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-        onPress={handleSave}
-        disabled={saving}
-      >
-        {saving ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>Save Changes</Text>
-        )}
-      </Pressable>
-
-      <Pressable style={styles.cancelButton} onPress={() => router.back()} disabled={saving}>
-        <Text style={styles.cancelButtonText}>Cancel</Text>
-      </Pressable>
+      <View style={{ gap: 10, marginTop: 8 }}>
+        <AppButton title="Save Changes" onPress={handleSave} loading={saving} />
+        <AppButton
+          title="Cancel"
+          variant="outline"
+          onPress={() => router.back()}
+          disabled={saving}
+        />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f5f5f5' },
   container: { padding: 20, paddingBottom: 40 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  title: { fontSize: 22, fontWeight: '700', color: '#111', marginBottom: 20 },
+  title: { fontSize: 24, fontWeight: '700', marginBottom: 20 },
   fieldGroup: { marginBottom: 20 },
-  label: { fontSize: 14, fontWeight: '600', color: '#444', marginBottom: 8 },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    color: '#111',
-  },
+  label: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15 },
   textArea: { minHeight: 80, textAlignVertical: 'top' },
   optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  optionChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    backgroundColor: '#fff',
-  },
-  optionChipSelected: { backgroundColor: '#007bff', borderColor: '#007bff' },
-  optionChipText: { fontSize: 13, color: '#555', textTransform: 'capitalize' },
-  optionChipTextSelected: { color: '#fff', fontWeight: '600' },
-  saveButton: {
-    backgroundColor: '#007bff',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  saveButtonDisabled: { backgroundColor: '#a0c4ff' },
-  saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  cancelButton: { padding: 15, borderRadius: 10, alignItems: 'center', marginTop: 8 },
-  cancelButtonText: { color: '#666', fontSize: 15 },
-  errorText: {
-    color: '#c0392b',
-    fontSize: 14,
-    marginBottom: 16,
-    backgroundColor: '#fdecea',
-    padding: 10,
-    borderRadius: 6,
-  },
+  optionChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  errorText: { fontSize: 14, marginBottom: 16, borderWidth: 1, padding: 10, borderRadius: 8 },
 });

@@ -1,101 +1,150 @@
-import React, { useCallback, useState } from 'react';
+import AppButton from '@/components/AppButton';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import { ensureInProgressSession } from '@/lib/workout-session';
 import {
-  View,
-  Text,
-  ScrollView,
-  Pressable,
+  copyWorkoutPlan,
+  deleteWorkoutDay,
+  deleteWorkoutPlan,
+  fetchWorkoutPlanDetail,
+  removeWorkoutExercise,
+} from '@/services/plans';
+import { fetchInProgressSessionsByPlan } from '@/services/sessions';
+import { formatEnumLabel } from '@/types/db';
+import type { WorkoutPlan, WorkoutPlanDay } from '@/types/workout';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
   ActivityIndicator,
   Alert,
+  Platform,
+  Pressable,
+  ScrollView,
   StyleSheet,
+  Text,
+  View,
 } from 'react-native';
-import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
-import { PlanDummy } from '@/data/workout';
-import type { WorkoutPlan, WorkoutPlanDay } from '@/types/workout';
 
-// ─── Component ────────────────────────────────────────────────────────────────
+function confirmAction(title: string, message: string, confirmLabel: string): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    return Promise.resolve(window.confirm(`${title}\n\n${message}`));
+  }
+  return new Promise((resolve) => {
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) },
+    ]);
+  });
+}
 
 export default function PlanDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { user } = useAuth();
+  const { theme } = useTheme();
+
   const [plan, setPlan] = useState<WorkoutPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [inProgressByDay, setInProgressByDay] = useState<Record<string, string>>({});
   const [startingDayId, setStartingDayId] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [copyLoading, setCopyLoading] = useState(false);
 
-
-  useFocusEffect(
-    useCallback(() => {
-      if (id) fetchPlan();
-    }, [id])
-  );
-
-  const fetchPlan = async () => {
+  const fetchPlan = useCallback(async () => {
+    if (!id) return;
     try {
       setLoading(true);
       setError('');
+      setActionError('');
 
-      const foundPlan = PlanDummy.find((p) => p.id === id) || null;
-      if (!foundPlan) {
-        setError('Workout plan not found.');
-      } else {
-        setPlan(foundPlan);
+      const res = await fetchWorkoutPlanDetail(id);
+      if (res.error) {
+        setError(res.error);
+        return;
       }
-    } catch {
-      setError('An unexpected error occurred.');
+      setPlan(res.data);
+
+      if (user && res.data) {
+        const activeMap = await fetchInProgressSessionsByPlan(user.id, res.data.id);
+        setInProgressByDay(activeMap);
+      }
+    } catch (err) {
+      console.error('[PlanDetailsScreen] fetchPlan error:', err);
+      setError('Failed to load workout plan.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [id, user]);
 
-  // ── Delete Plan ─────────────────────────────────────────────────────────────
+  useFocusEffect(
+    useCallback(() => {
+      fetchPlan();
+    }, [fetchPlan])
+  );
 
-  const [copyLoading, setCopyLoading] = useState(false);
+  const isOwner = Boolean(plan && user && plan.owner_id === user.id);
 
-  const handleDeletePlan = () => {
-    Alert.alert(
+  const handleDeletePlan = async () => {
+    if (!plan || !user) return;
+    const confirmed = await confirmAction(
       'Delete Plan',
-      `Delete "${plan?.name}"? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: confirmDeletePlan,
-        },
-      ]
+      `Delete "${plan.name}"? This cannot be undone.`,
+      'Delete'
     );
-  };
+    if (!confirmed) return;
 
-  const confirmDeletePlan = async () => {
-    Alert.alert('Info', 'Plan deleted (Prototype simulation).', [
-      { text: 'OK', onPress: () => router.replace('/(tabs)/workout') },
-    ]);
+    const res = await deleteWorkoutPlan(plan.id, user.id);
+    if (res.error) {
+      setActionError(res.error);
+      return;
+    }
+    router.replace('/(tabs)/workout');
   };
 
   const handleCopyPlan = async () => {
+    if (!plan || !user || copyLoading) return;
     setCopyLoading(true);
-    setTimeout(() => {
-      setCopyLoading(false);
-      Alert.alert('Success', 'Plan copied successfully (Prototype simulation).');
-    }, 400);
+    setActionError('');
+    const res = await copyWorkoutPlan(plan, user.id);
+    setCopyLoading(false);
+
+    if (res.error || !res.id) {
+      setActionError(res.error || 'Failed to copy plan.');
+      return;
+    }
+    router.replace(`/(app)/workouts/${res.id}`);
   };
 
-  // ── Delete Exercise ─────────────────────────────────────────────────────────
+  const handleDeleteDay = async (day: WorkoutPlanDay) => {
+    const confirmed = await confirmAction(
+      'Delete Day',
+      `Delete "${day.name}" and all its exercises from this plan?`,
+      'Delete'
+    );
+    if (!confirmed) return;
 
-  const handleDeleteExercise = (workoutExerciseId: string, exerciseName: string) => {
-    Alert.alert(
+    const res = await deleteWorkoutDay(day.id);
+    if (res.error) {
+      setActionError(res.error);
+      return;
+    }
+    await fetchPlan();
+  };
+
+  const handleDeleteExercise = async (workoutExerciseId: string, exerciseName: string) => {
+    const confirmed = await confirmAction(
       'Remove Exercise',
       `Remove "${exerciseName}" from this day?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => confirmDeleteExercise(workoutExerciseId),
-        },
-      ]
+      'Remove'
     );
+    if (!confirmed) return;
+
+    const res = await removeWorkoutExercise(workoutExerciseId);
+    if (res.error) {
+      setActionError(res.error);
+      return;
+    }
+    await fetchPlan();
   };
 
   const handleStartWorkout = async (day: WorkoutPlanDay) => {
@@ -106,439 +155,286 @@ export default function PlanDetailsScreen() {
       return;
     }
 
-    Alert.alert('Start Workout', `Memulai sesi latihan untuk ${day.name} (Prototype simulation).`);
-  };
+    setStartingDayId(day.id);
+    setActionError('');
 
-  const confirmDeleteExercise = async (workoutExerciseId: string) => {
-    Alert.alert('Info', 'Exercise removed (Prototype simulation).');
-  };
+    const existingSessionId = inProgressByDay[day.id];
+    if (existingSessionId) {
+      setStartingDayId(null);
+      router.push(`/(app)/workouts/${id}/day/${day.id}/workout?session_id=${existingSessionId}`);
+      return;
+    }
 
-  // ── Render states ───────────────────────────────────────────────────────────
+    const ensured = await ensureInProgressSession(id, day.id);
+    setStartingDayId(null);
+
+    if (ensured.error || !ensured.session) {
+      setActionError(ensured.error || 'Unable to start workout.');
+      return;
+    }
+
+    router.push(`/(app)/workouts/${id}/day/${day.id}/workout?session_id=${ensured.session.id}`);
+  };
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
       </View>
     );
   }
 
   if (error) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.retryButton} onPress={fetchPlan}>
-          <Text style={styles.retryButtonText}>Retry</Text>
-        </Pressable>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.danger }]}>{error}</Text>
+        <AppButton title="Retry" onPress={fetchPlan} />
       </View>
     );
   }
 
   if (!plan) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>Plan not found.</Text>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.secondaryText }]}>
+          Plan not found.
+        </Text>
       </View>
     );
   }
 
-  const sortedDays = [...(plan.workout_plan_days ?? [])].sort(
-    (a, b) => a.day_number - b.day_number
-  );
-
-  // ── Main render ─────────────────────────────────────────────────────────────
+  const sortedDays = plan.workout_plan_days ?? [];
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+    >
+      {!!actionError && (
+        <Text
+          style={[
+            styles.errorBanner,
+            { color: theme.danger, borderColor: theme.danger },
+          ]}
+        >
+          {actionError}
+        </Text>
+      )}
 
-      {/* ── Plan Header ── */}
-      <View style={styles.planHeader}>
+      <View
+        style={[
+          styles.planHeader,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}
+      >
         <View style={styles.planHeaderText}>
-          <Text style={styles.planName}>{plan.name}</Text>
-          {!!plan.goal && (
-            <Text style={styles.planMeta}>Goal: {plan.goal.replace(/_/g, ' ')}</Text>
-          )}
-          {!!plan.difficulty && (
-            <Text style={styles.planMeta}>Difficulty: {plan.difficulty}</Text>
-          )}
+          <Text style={[styles.planName, { color: theme.text }]}>{plan.name}</Text>
+          <Text style={[styles.planMeta, { color: theme.secondaryText }]}>
+            Goal: {formatEnumLabel(plan.goal)}
+          </Text>
+          <Text style={[styles.planMeta, { color: theme.secondaryText }]}>
+            Difficulty: {formatEnumLabel(plan.difficulty)}
+          </Text>
+          <Text style={[styles.planMeta, { color: theme.secondaryText }]}>
+            Visibility: {formatEnumLabel(plan.visibility)}
+          </Text>
           {!!plan.description && (
-            <Text style={styles.planDescription}>{plan.description}</Text>
+            <Text style={[styles.planDescription, { color: theme.secondaryText }]}>
+              {plan.description}
+            </Text>
           )}
         </View>
+
         <View style={styles.planActions}>
+          {isOwner && (
+            <>
+              <Pressable
+                style={[styles.smallBtn, { borderColor: theme.border }]}
+                onPress={() => router.push(`/(app)/workouts/${id}/edit`)}
+              >
+                <Text style={[styles.smallBtnText, { color: theme.text }]}>Edit Plan</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.smallBtn, { borderColor: theme.danger }]}
+                onPress={handleDeletePlan}
+              >
+                <Text style={[styles.smallBtnText, { color: theme.danger }]}>Delete Plan</Text>
+              </Pressable>
+            </>
+          )}
           <Pressable
-            style={styles.editPlanButton}
-            onPress={() => router.push(`/(app)/workouts/${id}/edit`)}
+            style={[styles.smallBtn, { borderColor: theme.border }]}
+            onPress={handleCopyPlan}
+            disabled={copyLoading}
           >
-            <Text style={styles.editPlanButtonText}>Edit Plan</Text>
-          </Pressable>
-          <Pressable style={styles.deletePlanButton} onPress={handleDeletePlan}>
-            <Text style={styles.deletePlanButtonText}>Delete Plan</Text>
+            <Text style={[styles.smallBtnText, { color: theme.text }]}>
+              {copyLoading ? 'Copying...' : 'Copy Plan'}
+            </Text>
           </Pressable>
         </View>
       </View>
 
-      {/* ── Days ── */}
       {sortedDays.length === 0 ? (
         <View style={styles.emptyDays}>
-          <Text style={styles.emptyDaysText}>No days added yet.</Text>
+          <Text style={[styles.emptyDaysText, { color: theme.secondaryText }]}>
+            No days added yet.
+          </Text>
         </View>
       ) : (
         sortedDays.map((day) => (
-          <View key={day.id} style={styles.dayCard}>
-            {/* Day header */}
+          <View
+            key={day.id}
+            style={[
+              styles.dayCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
+          >
             <View style={styles.dayHeader}>
-              <Text style={styles.dayTitle}>
+              <Text style={[styles.dayTitle, { color: theme.text }]}>
                 Day {day.day_number} — {day.name}
               </Text>
-              <View style={styles.dayActions}>
-                <Pressable
-                  style={styles.dayActionButton}
-                  onPress={() =>
-                    router.push(`/(app)/workouts/${id}/add-day?day_id=${day.id}`)
-                  }
-                >
-                  <Text style={styles.dayActionButtonText}>Edit Day</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.dayActionButton, styles.addExerciseButton]}
-                  onPress={() =>
-                    router.push(`/(app)/workouts/${id}/day/${day.id}/add-exercise`)
-                  }
-                >
-                  <Text style={[styles.dayActionButtonText, styles.addExerciseButtonText]}>
-                    + Exercise
-                  </Text>
-                </Pressable>
-              </View>
+              {isOwner && (
+                <View style={styles.dayActions}>
+                  <Pressable
+                    style={[styles.chipBtn, { borderColor: theme.border }]}
+                    onPress={() =>
+                      router.push(`/(app)/workouts/${id}/add-day?day_id=${day.id}`)
+                    }
+                  >
+                    <Text style={[styles.chipBtnText, { color: theme.text }]}>Edit Day</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.chipBtn, { borderColor: theme.danger }]}
+                    onPress={() => handleDeleteDay(day)}
+                  >
+                    <Text style={[styles.chipBtnText, { color: theme.danger }]}>Delete</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: theme.primaryButton,
+                        borderColor: theme.primaryButton,
+                      },
+                    ]}
+                    onPress={() =>
+                      router.push(`/(app)/workouts/${id}/day/${day.id}/add-exercise`)
+                    }
+                  >
+                    <Text style={[styles.chipBtnText, { color: theme.buttonText }]}>
+                      + Exercise
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
 
-            {/* Exercises */}
             {day.workout_exercises.length === 0 ? (
-              <Text style={styles.noExercisesText}>No exercises added.</Text>
+              <Text style={[styles.noExercisesText, { color: theme.secondaryText }]}>
+                No exercises added.
+              </Text>
             ) : (
               day.workout_exercises.map((we) => (
-                <View key={we.id} style={styles.exerciseRow}>
+                <View
+                  key={we.id}
+                  style={[styles.exerciseRow, { borderTopColor: theme.border }]}
+                >
                   <View style={styles.exerciseInfo}>
-                    <Text style={styles.exerciseName}>{we.exercises?.name ?? '—'}</Text>
-                    <Text style={styles.exerciseMeta}>
+                    <Text style={[styles.exerciseName, { color: theme.text }]}>
+                      {we.exercises?.name ?? 'Exercise'}
+                    </Text>
+                    <Text style={[styles.exerciseMeta, { color: theme.secondaryText }]}>
                       {we.target_sets} × {we.target_reps} · {we.rest_seconds}s rest
                     </Text>
                     {!!we.notes && (
-                      <Text style={styles.exerciseNotes}>{we.notes}</Text>
+                      <Text style={[styles.exerciseNotes, { color: theme.secondaryText }]}>
+                        {we.notes}
+                      </Text>
                     )}
                   </View>
-                  <View style={styles.exerciseActions}>
-                    <Pressable
-                      style={styles.exerciseEditButton}
-                      onPress={() =>
-                        router.push(
-                          `/(app)/workouts/${id}/day/${day.id}/add-exercise?workout_exercise_id=${we.id}`
-                        )
-                      }
-                    >
-                      <Text style={styles.exerciseEditButtonText}>Edit</Text>
-                    </Pressable>
-                    <Pressable
-                      style={styles.exerciseDeleteButton}
-                      onPress={() =>
-                        handleDeleteExercise(we.id, we.exercises?.name ?? 'exercise')
-                      }
-                    >
-                      <Text style={styles.exerciseDeleteButtonText}>Delete</Text>
-                    </Pressable>
-                  </View>
+                  {isOwner && (
+                    <View style={styles.exerciseActions}>
+                      <Pressable
+                        style={[styles.chipBtn, { borderColor: theme.border }]}
+                        onPress={() =>
+                          router.push(
+                            `/(app)/workouts/${id}/day/${day.id}/add-exercise?workout_exercise_id=${we.id}`
+                          )
+                        }
+                      >
+                        <Text style={[styles.chipBtnText, { color: theme.text }]}>Edit</Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.chipBtn, { borderColor: theme.danger }]}
+                        onPress={() =>
+                          handleDeleteExercise(we.id, we.exercises?.name ?? 'exercise')
+                        }
+                      >
+                        <Text style={[styles.chipBtnText, { color: theme.danger }]}>Remove</Text>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               ))
             )}
 
-            <Pressable
-              style={[
-                styles.startWorkoutButton,
-                startingDayId === day.id && styles.startWorkoutButtonDisabled,
-              ]}
-              onPress={() => handleStartWorkout(day)}
-              disabled={startingDayId === day.id}
-            >
-              <Text style={styles.startWorkoutButtonText}>
-                {startingDayId === day.id
-                  ? 'Starting...'
-                  : inProgressByDay[day.id]
-                    ? 'Continue Workout'
-                    : 'Start Workout'}
-              </Text>
-            </Pressable>
+            <View style={{ marginTop: 12 }}>
+              <AppButton
+                title={
+                  inProgressByDay[day.id] ? 'Continue Workout' : 'Start Workout'
+                }
+                loading={startingDayId === day.id}
+                onPress={() => handleStartWorkout(day)}
+              />
+            </View>
           </View>
         ))
       )}
 
-      {/* ── Add Day button ── */}
-      <Pressable
-        style={styles.addDayButton}
-        onPress={() => router.push(`/(app)/workouts/${id}/add-day`)}
-      >
-        <Text style={styles.addDayButtonText}>+ Add Day</Text>
-      </Pressable>
+      {isOwner && (
+        <AppButton
+          title="+ Add Day"
+          variant="outline"
+          onPress={() => router.push(`/(app)/workouts/${id}/add-day`)}
+        />
+      )}
     </ScrollView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  container: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-
-  // Plan Header
-  planHeader: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  planHeaderText: {
-    marginBottom: 12,
-  },
-  planName: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#111',
-    marginBottom: 4,
-  },
-  planMeta: {
-    fontSize: 13,
-    color: '#555',
-    marginBottom: 2,
-    textTransform: 'capitalize',
-  },
-  planDescription: {
-    fontSize: 13,
-    color: '#888',
-    marginTop: 6,
-  },
-  planActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  editPlanButton: {
-    flex: 1,
-    backgroundColor: '#f0f4ff',
-    padding: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#c7d6ff',
-  },
-  editPlanButtonText: {
-    color: '#2d5be3',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  deletePlanButton: {
-    flex: 1,
-    backgroundColor: '#fff0f0',
-    padding: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#ffc7c7',
-  },
-  deletePlanButtonText: {
-    color: '#c0392b',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-
-  // Empty days
-  emptyDays: {
-    padding: 24,
-    alignItems: 'center',
-  },
-  emptyDaysText: {
-    fontSize: 15,
-    color: '#888',
-  },
-
-  // Day card
-  dayCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  dayHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  dayTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#222',
-    flex: 1,
-  },
-  dayActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  dayActionButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    backgroundColor: '#f5f5f5',
-    borderWidth: 1,
-    borderColor: '#ddd',
-  },
-  dayActionButtonText: {
-    fontSize: 13,
-    color: '#444',
-    fontWeight: '500',
-  },
-  addExerciseButton: {
-    backgroundColor: '#e8f5e9',
-    borderColor: '#a5d6a7',
-  },
-  addExerciseButtonText: {
-    color: '#2e7d32',
-  },
-  noExercisesText: {
-    fontSize: 13,
-    color: '#aaa',
-    textAlign: 'center',
-    paddingVertical: 8,
-  },
-
-  // Exercise row
+  container: { padding: 16, paddingBottom: 40 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  errorBanner: { borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 14 },
+  planHeader: { borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1 },
+  planHeaderText: { marginBottom: 12 },
+  planName: { fontSize: 22, fontWeight: '700', marginBottom: 4 },
+  planMeta: { fontSize: 13, marginBottom: 2 },
+  planDescription: { fontSize: 13, marginTop: 6 },
+  planActions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  smallBtn: { flex: 1, minWidth: 90, padding: 10, borderRadius: 8, alignItems: 'center', borderWidth: 1 },
+  smallBtnText: { fontWeight: '600', fontSize: 13 },
+  emptyDays: { padding: 24, alignItems: 'center' },
+  emptyDaysText: { fontSize: 15 },
+  dayCard: { borderRadius: 12, padding: 14, marginBottom: 14, borderWidth: 1 },
+  dayHeader: { marginBottom: 10, gap: 8 },
+  dayTitle: { fontSize: 17, fontWeight: '700' },
+  dayActions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  chipBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1 },
+  chipBtnText: { fontSize: 12, fontWeight: '600' },
+  noExercisesText: { fontSize: 13, textAlign: 'center', paddingVertical: 8 },
   exerciseRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     paddingVertical: 10,
     borderTopWidth: 1,
-    borderTopColor: '#f0f0f0',
     gap: 8,
   },
-  exerciseInfo: {
-    flex: 1,
-  },
-  exerciseName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#222',
-    marginBottom: 2,
-  },
-  exerciseMeta: {
-    fontSize: 13,
-    color: '#666',
-  },
-  exerciseNotes: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 2,
-    fontStyle: 'italic',
-  },
-  exerciseActions: {
-    flexDirection: 'row',
-    gap: 6,
-    alignSelf: 'center',
-  },
-  exerciseEditButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 5,
-    backgroundColor: '#e3f2fd',
-    borderWidth: 1,
-    borderColor: '#90caf9',
-  },
-  exerciseEditButtonText: {
-    fontSize: 12,
-    color: '#1565c0',
-    fontWeight: '600',
-  },
-  exerciseDeleteButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 5,
-    backgroundColor: '#fff0f0',
-    borderWidth: 1,
-    borderColor: '#ffcdd2',
-  },
-  exerciseDeleteButtonText: {
-    fontSize: 12,
-    color: '#c0392b',
-    fontWeight: '600',
-  },
-
-  startWorkoutButton: {
-    marginTop: 12,
-    backgroundColor: '#2e7d32',
-    padding: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  startWorkoutButtonDisabled: {
-    opacity: 0.7,
-  },
-  startWorkoutButtonText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  // Add Day
-  addDayButton: {
-    backgroundColor: '#007bff',
-    padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  addDayButtonText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-
-  // Shared
-  errorText: {
-    color: '#c0392b',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  retryButton: {
-    backgroundColor: '#007bff',
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
+  exerciseInfo: { flex: 1 },
+  exerciseName: { fontSize: 14, fontWeight: '600', marginBottom: 2 },
+  exerciseMeta: { fontSize: 13 },
+  exerciseNotes: { fontSize: 12, marginTop: 2, fontStyle: 'italic' },
+  exerciseActions: { flexDirection: 'row', gap: 6 },
+  errorText: { fontSize: 15, textAlign: 'center', marginBottom: 16 },
 });
