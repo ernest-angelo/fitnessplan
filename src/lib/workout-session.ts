@@ -1,25 +1,7 @@
-import type { SessionStatus } from '@/types/db';
+import { supabase } from '@/lib/supabase';
+import type { WorkoutSessionRow, WorkoutSetRow } from '@/types/db';
 
-export type WorkoutSessionRow = {
-  id: string;
-  user_id: string;
-  workout_plan_id: string;
-  workout_day_id: string;
-  started_at: string;
-  completed_at: string | null;
-  duration_seconds: number | null;
-  status: SessionStatus;
-};
-
-export type WorkoutSetRow = {
-  id: string;
-  session_id: string;
-  exercise_id: string;
-  set_number: number;
-  weight: number;
-  reps: number;
-  completed: boolean;
-};
+export type { WorkoutSessionRow, WorkoutSetRow };
 
 export async function getAuthenticatedUserId(): Promise<
   { userId: string; error: null } | { userId: null; error: string }
@@ -55,7 +37,7 @@ export async function ensureInProgressSession(
     .limit(1);
 
   if (existingError) {
-    console.error(existingError);
+    console.error('[workout-session] existing query error:', existingError);
     return { session: null, error: existingError.message || 'Unable to start workout.' };
   }
 
@@ -77,7 +59,7 @@ export async function ensureInProgressSession(
     .single();
 
   if (insertError || !created) {
-    console.error(insertError);
+    console.error('[workout-session] insert error:', insertError);
     return { session: null, error: insertError?.message || 'Unable to start workout.' };
   }
 
@@ -116,7 +98,7 @@ export async function upsertWorkoutSet(params: {
       .eq('id', params.existingId);
 
     if (error) {
-      console.error(error);
+      console.error('[workout-session] update set error:', error);
       return { id: null, error: error.message || 'Unable to save set.' };
     }
 
@@ -132,7 +114,7 @@ export async function upsertWorkoutSet(params: {
     .limit(1);
 
   if (findError) {
-    console.error(findError);
+    console.error('[workout-session] find set error:', findError);
     return { id: null, error: findError.message || 'Unable to save set.' };
   }
 
@@ -141,7 +123,7 @@ export async function upsertWorkoutSet(params: {
   if (existingId) {
     const { error } = await supabase.from('workout_sets').update(payload).eq('id', existingId);
     if (error) {
-      console.error(error);
+      console.error('[workout-session] update existing set error:', error);
       return { id: null, error: error.message || 'Unable to save set.' };
     }
     return { id: existingId, error: null };
@@ -159,7 +141,7 @@ export async function upsertWorkoutSet(params: {
     .single();
 
   if (insertError || !inserted) {
-    console.error(insertError);
+    console.error('[workout-session] insert set error:', insertError);
     return { id: null, error: insertError?.message || 'Unable to save set.' };
   }
 
@@ -198,9 +180,9 @@ export function formatDurationLabel(durationSeconds: number): string {
   if (safe < 60) return `${safe}s`;
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
-  const seconds = safe % 60;
   if (hours > 0) {
-    return seconds > 0 ? `${hours}h ${minutes} min` : `${hours}h ${minutes} min`;
+    return `${hours}h ${minutes}m`;
   }
-  return seconds > 0 ? `${minutes} min ${seconds}s` : `${minutes} min`;
+  const seconds = safe % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
