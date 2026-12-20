@@ -1,12 +1,26 @@
-import {
-    tabBarIcons,
-    tabBarOptions,
-} from '@/components/custombar';
+import { tabBarIcons } from '@/components/custombar';
+import { useTheme } from '@/context/ThemeContext';
 import { Tabs } from 'expo-router';
 
 export default function TabLayout() {
+    const { theme } = useTheme();
+
     return (
-        <Tabs screenOptions={tabBarOptions}>
+        <Tabs
+            screenOptions={{
+                headerShown: false,
+                tabBarActiveTintColor: theme.text,
+                tabBarInactiveTintColor: theme.secondaryText,
+                tabBarStyle: {
+                    height: 65,
+                    paddingBottom: 8,
+                    paddingTop: 8,
+                    backgroundColor: theme.card,
+                    borderTopWidth: 1,
+                    borderTopColor: theme.border,
+                },
+            }}
+        >
             <Tabs.Screen
                 name="index"
                 options={{
@@ -14,7 +28,6 @@ export default function TabLayout() {
                     tabBarIcon: tabBarIcons.home,
                 }}
             />
-
             <Tabs.Screen
                 name="workout"
                 options={{
@@ -22,7 +35,6 @@ export default function TabLayout() {
                     tabBarIcon: tabBarIcons.workout,
                 }}
             />
-
             <Tabs.Screen
                 name="profile"
                 options={{
