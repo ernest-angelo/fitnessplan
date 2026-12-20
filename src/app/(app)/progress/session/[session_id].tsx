@@ -1,37 +1,53 @@
+import AppButton from '@/components/AppButton';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import { supabase } from '@/lib/supabase';
+import type { WorkoutSessionRow, WorkoutSetRow } from '@/types/db';
 import dayjs from 'dayjs';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import React, { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+const formatDuration = (seconds: number | null) => {
+  const safe = Math.max(0, Math.floor(seconds ?? 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+};
+
 export default function SessionDetailScreen() {
-  const { session_id } = useLocalSearchParams();
+  const { session_id } = useLocalSearchParams<{ session_id: string }>();
+  const { user } = useAuth();
+  const { theme } = useTheme();
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [session, setSession] = useState<any>(null);
+  const [session, setSession] = useState<WorkoutSessionRow | null>(null);
   const [planName, setPlanName] = useState('');
   const [dayName, setDayName] = useState('');
-  const [sets, setSets] = useState<any[]>([]);
-  const [exercisesMap, setExercisesMap] = useState<Record<string, any>>({});
+  const [sets, setSets] = useState<WorkoutSetRow[]>([]);
+  const [exercisesMap, setExercisesMap] = useState<Record<string, { id: string; name: string }>>({});
   const [totalVolume, setTotalVolume] = useState(0);
 
-  const fetchDetails = async () => {
+  const fetchDetails = useCallback(async () => {
+    if (!session_id) return;
     try {
       setLoading(true);
       setError('');
-      const { data: authData, error: authErr } = await supabase.auth.getUser();
-      if (authErr || !authData.user) {
+
+      if (!user) {
         setError('You must be logged in to view session details.');
         return;
       }
-      const userId = authData.user.id;
 
-      // Verify session belongs to user and is COMPLETED
       const { data: sess, error: sessErr } = await supabase
         .from('workout_sessions')
-        .select('id,started_at,duration_seconds,workout_plan_id,workout_day_id,status')
+        .select('id, user_id, started_at, completed_at, duration_seconds, workout_plan_id, workout_day_id, status')
         .eq('id', session_id)
-        .eq('user_id', userId)
-        .single();
+        .eq('user_id', user.id)
+        .maybeSingle();
+
       if (sessErr) throw sessErr;
       if (!sess) {
         setError('Session not found.');
@@ -41,151 +57,173 @@ export default function SessionDetailScreen() {
         setError('Only completed sessions can be viewed.');
         return;
       }
-      setSession(sess);
 
-      // Fetch plan name
-      const { data: planData, error: planErr } = await supabase
-        .from('workout_plans')
-        .select('name')
-        .eq('id', sess.workout_plan_id)
-        .single();
-      if (!planErr && planData) setPlanName(planData.name);
+      const typedSession = sess as WorkoutSessionRow;
+      setSession(typedSession);
 
-      // Fetch day name (assuming workout_plan_days has a name column)
-      const { data: dayData, error: dayErr } = await supabase
-        .from('workout_plan_days')
-        .select('name')
-        .eq('id', sess.workout_day_id)
-        .single();
-      if (!dayErr && dayData) setDayName(dayData.name);
+      const [planRes, dayRes, setsRes] = await Promise.all([
+        typedSession.workout_plan_id
+          ? supabase
+            .from('workout_plans')
+            .select('name')
+            .eq('id', typedSession.workout_plan_id)
+            .maybeSingle()
+          : Promise.resolve({ data: null as { name: string } | null, error: null }),
+        typedSession.workout_day_id
+          ? supabase
+            .from('workout_plan_days')
+            .select('name')
+            .eq('id', typedSession.workout_day_id)
+            .maybeSingle()
+          : Promise.resolve({ data: null as { name: string } | null, error: null }),
+        supabase
+          .from('workout_sets')
+          .select('id, session_id, weight, reps, completed, exercise_id, set_number')
+          .eq('session_id', typedSession.id)
+          .order('set_number', { ascending: true }),
+      ]);
 
-      // Fetch sets for this session
-      const { data: setsData, error: setsErr } = await supabase
-        .from('workout_sets')
-        .select('weight,reps,completed,exercise_id,set_number')
-        .eq('session_id', sess.id)
-        .order('set_number', { ascending: true });
-      if (setsErr) throw setsErr;
-      setSets(setsData ?? []);
+      setPlanName(planRes.data?.name ?? 'Deleted Plan');
+      setDayName(dayRes.data?.name ?? 'Deleted Day');
 
-      // Fetch exercises used in these sets
-      const exerciseIds = Array.from(new Set((setsData ?? []).map((s) => s.exercise_id)));
+      if (setsRes.error) throw setsRes.error;
+      const typedSets = (setsRes.data ?? []) as WorkoutSetRow[];
+      setSets(typedSets);
+
+      const exerciseIds = Array.from(new Set(typedSets.map((s) => s.exercise_id)));
       if (exerciseIds.length > 0) {
         const { data: exData, error: exErr } = await supabase
           .from('exercises')
-          .select('id,name')
+          .select('id, name')
           .in('id', exerciseIds);
         if (!exErr && exData) {
-          const map: Record<string, any> = {};
-          exData.forEach((ex) => (map[ex.id] = ex));
+          const map: Record<string, { id: string; name: string }> = {};
+          for (const ex of exData) {
+            map[ex.id as string] = { id: ex.id as string, name: ex.name as string };
+          }
           setExercisesMap(map);
         }
       }
 
-      // Calculate total volume (weight * reps) for completed sets
-      const vol = (setsData ?? [])
+      const vol = typedSets
         .filter((s) => s.completed)
         .reduce((sum, s) => sum + (Number(s.weight) || 0) * (Number(s.reps) || 0), 0);
       setTotalVolume(vol);
-    } catch (e: any) {
-      setError(e.message ?? 'Failed to load session details.');
+    } catch (e) {
+      console.error('[SessionDetailScreen] fetchDetails error:', e);
+      setError(e instanceof Error ? e.message : 'Failed to load session details.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [session_id, user]);
 
   useFocusEffect(
-    React.useCallback(() => {
+    useCallback(() => {
       fetchDetails();
-    }, [session_id])
+    }, [fetchDetails])
   );
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007bff" />
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
       </View>
     );
   }
 
   if (error) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.retryButton} onPress={fetchDetails}>
-          <Text style={styles.retryButtonText}>Retry</Text>
-        </Pressable>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.danger }]}>{error}</Text>
+        <AppButton title="Retry" onPress={fetchDetails} />
       </View>
     );
   }
 
   if (!session) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.emptyTitle}>Session not found.</Text>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>Session not found.</Text>
       </View>
     );
   }
 
-  const renderExercise = (exerciseId: string) => {
-    const relatedSets = sets.filter((s) => s.exercise_id === exerciseId);
-    return (
-      <View key={exerciseId} style={styles.exerciseBox}>
-        <Text style={styles.exerciseName}>{exercisesMap[exerciseId]?.name || 'Exercise'}</Text>
-        {relatedSets.map((s) => (
-          <Text key={s.set_number} style={styles.setText}>
-            Set {s.set_number}: {s.weight}kg × {s.reps}{' '}{s.completed ? '' : '(incomplete)'}
-          </Text>
-        ))}
-      </View>
-    );
-  };
-
   const uniqueExerciseIds = Array.from(new Set(sets.map((s) => s.exercise_id)));
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+    >
       <Pressable onPress={() => router.back()} style={styles.backButton}>
-        <Text style={styles.backText}>← Back</Text>
+        <Text style={[styles.backText, { color: theme.text }]}>← Back</Text>
       </Pressable>
-      <Text style={styles.title}>{planName || 'Workout'} - {dayName || ''}</Text>
-      <Text style={styles.date}>{dayjs(session.started_at).format('MMMM D, YYYY')}</Text>
-      <Text style={styles.duration}>Duration: {formatDuration(session.duration_seconds)}</Text>
+
+      <Text style={[styles.title, { color: theme.text }]}>
+        {planName} — {dayName}
+      </Text>
+      <Text style={[styles.meta, { color: theme.secondaryText }]}>
+        {dayjs(session.started_at).format('MMMM D, YYYY')}
+      </Text>
+      <Text style={[styles.meta, { color: theme.secondaryText }]}>
+        Duration: {formatDuration(session.duration_seconds)}
+      </Text>
+
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Exercises</Text>
-        {uniqueExerciseIds.map(renderExercise)}
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>Exercises</Text>
+        {uniqueExerciseIds.length === 0 ? (
+          <Text style={[styles.meta, { color: theme.secondaryText }]}>
+            No sets recorded.
+          </Text>
+        ) : (
+          uniqueExerciseIds.map((exerciseId) => {
+            const relatedSets = sets.filter((s) => s.exercise_id === exerciseId);
+            return (
+              <View
+                key={exerciseId}
+                style={[
+                  styles.exerciseBox,
+                  { backgroundColor: theme.card, borderColor: theme.border },
+                ]}
+              >
+                <Text style={[styles.exerciseName, { color: theme.text }]}>
+                  {exercisesMap[exerciseId]?.name || 'Exercise'}
+                </Text>
+                {relatedSets.map((s) => (
+                  <Text key={s.id} style={[styles.setText, { color: theme.secondaryText }]}>
+                    Set {s.set_number}: {s.weight}kg × {s.reps}{' '}
+                    {s.completed ? '' : '(incomplete)'}
+                  </Text>
+                ))}
+              </View>
+            );
+          })
+        )}
       </View>
+
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Total Volume</Text>
-        <Text style={styles.volumeText}>{totalVolume.toLocaleString()} kg</Text>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>Total Volume</Text>
+        <Text style={[styles.volumeText, { color: theme.text }]}>
+          {totalVolume.toLocaleString()} kg
+        </Text>
       </View>
     </ScrollView>
   );
 }
 
-const formatDuration = (seconds: number) => {
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  return `${mins}m`;
-};
-
 const styles = StyleSheet.create({
-  container: { padding: 20, backgroundColor: '#fff' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: '#fff' },
+  container: { padding: 20, paddingBottom: 40 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   backButton: { marginBottom: 12 },
-  backText: { color: '#007bff', fontSize: 16 },
-  title: { fontSize: 24, fontWeight: '700', marginBottom: 4, color: '#111' },
-  date: { fontSize: 16, color: '#555', marginBottom: 2 },
-  duration: { fontSize: 16, color: '#555', marginBottom: 12 },
-  section: { marginTop: 20 },
-  sectionTitle: { fontSize: 20, fontWeight: '600', marginBottom: 8, color: '#333' },
-  exerciseBox: { backgroundColor: '#f8f9fa', padding: 12, borderRadius: 8, marginBottom: 10 },
-  exerciseName: { fontSize: 18, fontWeight: '600', marginBottom: 6 },
-  setText: { fontSize: 14, color: '#444' },
-  volumeText: { fontSize: 18, fontWeight: '600', color: '#007bff' },
-  errorText: { color: '#c0392b', fontSize: 16, marginBottom: 12, textAlign: 'center' },
-  retryButton: { backgroundColor: '#007bff', paddingHorizontal: 24, paddingVertical: 10, borderRadius: 8 },
-  retryButtonText: { color: '#fff', fontWeight: '600' },
+  backText: { fontSize: 16, fontWeight: '600' },
+  title: { fontSize: 24, fontWeight: '700', marginBottom: 6 },
+  meta: { fontSize: 15, marginBottom: 2 },
+  section: { marginTop: 22 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', marginBottom: 10 },
+  exerciseBox: { borderWidth: 1, padding: 14, borderRadius: 10, marginBottom: 10 },
+  exerciseName: { fontSize: 16, fontWeight: '600', marginBottom: 6 },
+  setText: { fontSize: 14, marginBottom: 2 },
+  volumeText: { fontSize: 22, fontWeight: '700' },
+  errorText: { fontSize: 16, marginBottom: 16, textAlign: 'center' },
   emptyTitle: { fontSize: 20, fontWeight: '600' },
 });
