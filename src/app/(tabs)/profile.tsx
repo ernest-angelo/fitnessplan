@@ -1,232 +1,239 @@
-import { DummyProfile } from '@/data/profile';
-import type { Profile } from '@/types/db';
-import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import AppButton from '@/components/AppButton';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import { formatEnumLabel } from '@/types/db';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 export default function ProfileScreen() {
-  const profile: Profile | null = DummyProfile;
+  const { user, profile, loading, refreshProfile, signOut } = useAuth();
+  const { theme } = useTheme();
+  const [refreshing, setRefreshing] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (user) {
+        setRefreshing(true);
+        refreshProfile().finally(() => setRefreshing(false));
+      }
+    }, [user, refreshProfile])
+  );
+
+  const handleLogout = async () => {
+    const res = await signOut();
+    if (!res.error) {
+      router.replace('/(auth)/login');
+    }
+  };
+
+  if (loading || (refreshing && !profile)) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.text} />
+      </View>
+    );
+  }
+
+  if (!user) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: theme.background }]}>
+        <Text style={[styles.title, { color: theme.text }]}>Not Logged In</Text>
+        <AppButton title="Go to Login" onPress={() => router.replace('/(auth)/login')} />
+      </View>
+    );
+  }
+
   if (!profile) {
     return (
-      <View style={styles.centerContainer}>
-        <Text style={styles.errorText}>
-          Profile not found.
+      <View style={[styles.centerContainer, { backgroundColor: theme.background }]}>
+        <Text style={[styles.title, { color: theme.text }]}>Profile not found</Text>
+        <Text style={[styles.subtitle, { color: theme.secondaryText }]}>
+          We could not load your profile from Supabase.
         </Text>
+        <View style={{ width: '100%', gap: 10 }}>
+          <AppButton title="Retry" onPress={() => refreshProfile()} />
+          <AppButton title="Settings" variant="outline" onPress={() => router.push('/(app)/settings')} />
+        </View>
       </View>
     );
   }
 
   const isComplete =
-    profile.goal != null &&
-    profile.experience_level != null &&
     profile.workout_days_per_week != null &&
     profile.workout_duration_min != null &&
     Array.isArray(profile.equipment) &&
     profile.equipment.length > 0;
 
-
-  // 2.4 Incomplete Profile
-  if (!isComplete) {
-    return (
-      <View style={styles.centerContainer}>
-
-        <Text style={styles.title}>
-          Complete your fitness profile
-        </Text>
-
-        <Text style={styles.subtitle}>
-          Set your goals, experience level, workout schedule, and equipment.
-        </Text>
-
-        <Pressable
-          style={styles.setupButton}
-          onPress={() => router.replace('/(auth)/onboarding')}
-        >
-          <Text style={styles.setupButtonText}>
-            Complete Setup
-          </Text>
-        </Pressable>
-
-      </View>
-    );
-  }
-
-
-
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={styles.container}
+    >
+      <Text style={[styles.title, { color: theme.text }]}>Profile</Text>
 
-      <Text style={styles.title}>
-        Profile
-      </Text>
+      {!isComplete && (
+        <View
+          style={[
+            styles.banner,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}
+        >
+          <Text style={[styles.bannerTitle, { color: theme.text }]}>
+            Complete your fitness profile
+          </Text>
+          <Text style={[styles.bannerText, { color: theme.secondaryText }]}>
+            Set your schedule and available equipment to personalize your workouts.
+          </Text>
+          <AppButton
+            title="Complete Setup"
+            onPress={() => router.push('/(auth)/onboarding')}
+          />
+        </View>
+      )}
 
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Display Name:
-        </Text>
-
-        <Text style={styles.value}>
-          {profile.display_name || 'N/A'}
-        </Text>
-      </View>
-
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Username:
-        </Text>
-
-        <Text style={styles.value}>
-          @{profile.username || 'N/A'}
-        </Text>
-      </View>
-
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Goal:
-        </Text>
-
-        <Text style={styles.value}>
-          {profile.goal || 'N/A'}
-        </Text>
-      </View>
-
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Experience Level:
-        </Text>
-
-        <Text style={styles.value}>
-          {profile.experience_level
-            .toLowerCase()
-            .replace(/\b\w/g, (c: string) => c.toUpperCase())}
-        </Text>
-      </View>
-
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Workout Days/Week:
-        </Text>
-
-        <Text style={styles.value}>
-          {profile.workout_days_per_week ?? 'N/A'}
-        </Text>
-      </View>
-
-
-      <View style={styles.infoBox}>
-        <Text style={styles.label}>
-          Workout Duration (min):
-        </Text>
-
-        <Text style={styles.value}>
-          {profile.workout_duration_min ?? 'N/A'}
-        </Text>
-      </View>
-
-
-      <Pressable
-        style={styles.workoutsButton}
-        onPress={() => router.push('/(tabs)/workout')}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}
       >
-        <Text style={styles.workoutsButtonText}>
-          My Workouts
-        </Text>
-      </Pressable>
+        <InfoRow label="Display Name" value={profile.display_name || 'N/A'} theme={theme} />
+        <InfoRow label="Username" value={`@${profile.username}`} theme={theme} />
+        <InfoRow label="Goal" value={formatEnumLabel(profile.goal)} theme={theme} />
+        <InfoRow
+          label="Experience Level"
+          value={formatEnumLabel(profile.experience_level)}
+          theme={theme}
+        />
+        <InfoRow
+          label="Workout Days / Week"
+          value={profile.workout_days_per_week != null ? String(profile.workout_days_per_week) : 'Not set'}
+          theme={theme}
+        />
+        <InfoRow
+          label="Workout Duration"
+          value={
+            profile.workout_duration_min != null
+              ? `${profile.workout_duration_min} min`
+              : 'Not set'
+          }
+          theme={theme}
+          last
+        />
+      </View>
 
+      <View style={styles.actions}>
+        <AppButton
+          title="Edit Profile"
+          variant="outline"
+          onPress={() => router.push('/(auth)/onboarding')}
+        />
+        <AppButton
+          title="My Workouts"
+          onPress={() => router.push('/(tabs)/workout')}
+        />
+        <AppButton
+          title="Progress"
+          variant="outline"
+          onPress={() => router.push('/(app)/progress')}
+        />
+        <AppButton
+          title="Settings"
+          variant="outline"
+          onPress={() => router.push('/(app)/settings')}
+        />
+        <AppButton title="Logout" variant="outline" onPress={handleLogout} />
+      </View>
+    </ScrollView>
+  );
+}
+
+function InfoRow({
+  label,
+  value,
+  theme,
+  last = false,
+}: {
+  label: string;
+  value: string;
+  theme: ReturnType<typeof useTheme>['theme'];
+  last?: boolean;
+}) {
+  return (
+    <View
+      style={[
+        styles.infoBox,
+        !last && { borderBottomWidth: 1, borderBottomColor: theme.border },
+      ]}
+    >
+      <Text style={[styles.label, { color: theme.secondaryText }]}>{label}</Text>
+      <Text style={[styles.value, { color: theme.text }]}>{value}</Text>
     </View>
   );
 }
 
-
-// ==========================================
-// 4. STYLES
-// ==========================================
-
 const styles = StyleSheet.create({
-
   container: {
-    flex: 1,
     padding: 20,
-    backgroundColor: '#fff',
+    paddingBottom: 40,
   },
-
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
-    backgroundColor: '#fff',
+    padding: 24,
   },
-
   title: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 28,
+    fontWeight: '700',
     marginBottom: 20,
-    textAlign: 'center',
+    marginTop: 12,
   },
-
   subtitle: {
-    fontSize: 16,
-    color: '#666',
+    fontSize: 15,
     textAlign: 'center',
     marginBottom: 20,
   },
-
-  setupButton: {
-    backgroundColor: '#000000ff',
-    padding: 15,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 10,
+  banner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    gap: 8,
   },
-
-  setupButtonText: {
-    color: '#fff',
+  bannerTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  bannerText: {
+    fontSize: 13,
+    marginBottom: 6,
+  },
+  card: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    marginBottom: 20,
+  },
+  infoBox: {
+    paddingVertical: 14,
+  },
+  label: {
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  value: {
     fontSize: 16,
     fontWeight: '600',
   },
-
-  infoBox: {
-    marginBottom: 16,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+  actions: {
+    gap: 10,
   },
-
-  label: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 4,
-  },
-
-  value: {
-    fontSize: 16,
-    color: '#000',
-    fontWeight: '500',
-  },
-
-  errorText: {
-    color: 'red',
-    fontSize: 16,
-    textAlign: 'center',
-  },
-
-  workoutsButton: {
-    backgroundColor: '#28a745',
-    padding: 15,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-
-  workoutsButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-
 });
